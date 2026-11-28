@@ -25,7 +25,7 @@ from research_helper.llm import FallbackGemini
 from research_helper.mail import LiveMail, SandboxMail
 from research_helper.report import prisma_report
 from research_helper.sources import LivePapers, OpenAlex
-from research_helper.tools import DAILY_EMAIL_LIMIT, Context, approve_review, build_tools
+from research_helper.tools import DAILY_EMAIL_LIMIT, Context, approve_review, build_tools, sent_in_last_day
 
 log = logging.getLogger(__name__)
 
@@ -262,8 +262,7 @@ def me(researcher=Depends(current_researcher)):
 @app.get("/api/activity")
 def activity(space=Depends(workspace), researcher=Depends(current_researcher)):
     # Live numbers for the side panels: what the daily email cap has left and the workspace clock.
-    since = (space.db.now() - timedelta(days=1)).isoformat(timespec="seconds")
-    sent = space.db.count_sent_since(since)
+    sent = sent_in_last_day(space.db, researcher["id"])
     return {"sent_24h": sent, "daily_limit": DAILY_EMAIL_LIMIT, "left_24h": max(DAILY_EMAIL_LIMIT - sent, 0),
             "email_connected": space.mail.connected_for(researcher["id"]), "clock": space.db.now().isoformat(timespec="seconds")}
 
@@ -339,7 +338,8 @@ async def approve(review_id: int, space=Depends(workspace), researcher=Depends(c
     if not space.mail.connected_for(researcher["id"]):
         raise HTTPException(400, "Connect your Gmail on the Account page first. Your emails stay saved here.")
     try:
-        sent = approve_review(space.db, space.mail, researcher["id"], review["id"])
+        # Sending talks to Google, so it runs off the event loop.
+        sent = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"])
     except RuntimeError as error:
         raise HTTPException(502, f"Gmail did not send the email: {error}. It is still saved here.")
     asyncio.create_task(space.tick())
@@ -409,6 +409,10 @@ async def gmail_callback(request: Request, state: str = "", code: str = "", erro
     except GmailError:
         log.warning("Gmail sign-in failed", exc_info=True)
         return _back_to_account("failed")
+    previous = live_db.get_gmail_account(researcher_id)
+    if previous and previous["email"] != address.lower():
+        # Threads from the old mailbox cannot be read from the new one. New emails start new threads.
+        live_db.clear_gmail_threads(researcher_id)
     live_db.save_gmail_account(researcher_id, address, gmail.seal(tokens["refresh_token"]))
     gmail.forget(researcher_id)
     live_db.log_event("researcher", "gmail_connected", {"email": address})
@@ -421,8 +425,11 @@ async def gmail_disconnect(researcher=Depends(current_researcher)):
     if account:
         live_db.delete_gmail_account(researcher["id"])
         gmail.forget(researcher["id"])
-        if gmail.configured:
-            await asyncio.to_thread(gmail.revoke, gmail.refresh_token(account))
+        try:
+            if gmail.configured:
+                await asyncio.to_thread(gmail.revoke, gmail.refresh_token(account))
+        except GmailError:
+            log.warning("Could not revoke the old Gmail token, it was deleted here anyway")
         live_db.log_event("researcher", "gmail_disconnected", {"email": account["email"]})
     return {"ok": True}
 

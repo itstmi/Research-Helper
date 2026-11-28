@@ -104,3 +104,46 @@ def test_live_mail_sends_in_one_thread_and_reads_only_new_replies(tmp_path):
     assert db.list_files(case)[0]["filename"] == "data.csv"
     assert mail.fetch_new() == []
     assert json.loads(db.get_gmail_thread(case, "author@uni.edu")["seen_ids"]) == ["m1", "m2", "r1"]
+
+
+def test_sent_email_is_recorded_even_if_gmail_stumbles_after(tmp_path):
+    from research_helper.gmail import GmailError
+    db = Database(tmp_path / "db.sqlite")
+    researcher = db.add_researcher("a@uni.edu.pk", "A")
+    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.1/x")
+    db.save_gmail_account(researcher, "a@gmail.com", "sealed")
+
+    class Flaky(FakeGmail):
+        def message_header(self, access, message_id, name):
+            return None  # what Gmail.message_header returns when Gmail fails
+
+        def attachment(self, access, message_id, attachment_id):
+            raise GmailError("Gmail answered 503")
+
+    fake = Flaky()
+    mail = LiveMail(db, fake, tmp_path / "files")
+    draft = db.add_message(case, "out", "Dear", status="awaiting_approval", subject="s", kind="request")
+    mail.send(case, "author@uni.edu", "s", "Dear", message_id=draft)
+    assert db.get_message(draft)["status"] == "sent"
+    assert db.get_gmail_thread(case, "author@uni.edu")["thread_id"] == "t1"
+
+    fake.thread_messages = [{"id": "r1", "labelIds": ["INBOX"], "payload": {
+        "headers": [{"name": "From", "value": "author@uni.edu"}], "mimeType": "multipart/mixed",
+        "parts": [{"mimeType": "text/plain", "body": {"data": b64("Here")}},
+                  {"mimeType": "text/csv", "filename": "d.csv", "body": {"attachmentId": "a1"}}]}}]
+    assert len(mail.fetch_new()) == 1
+    assert mail.fetch_new() == []  # the failed attachment does not bring the reply back
+
+
+def test_daily_cap_counts_only_your_own_mailbox(tmp_path):
+    from research_helper.tools import sent_in_last_day
+    db = Database(tmp_path / "db.sqlite")
+    one = db.add_researcher("one@uni.edu.pk", "One")
+    two = db.add_researcher("two@uni.edu.pk", "Two")
+    case_one = db.add_case(db.add_review(one, "R1", prospero_id="CRD42026000001"), "10.1/a")
+    db.add_case(db.add_review(two, "R2", prospero_id="CRD42026000002"), "10.1/b")
+    for _ in range(3):
+        db.add_message(case_one, "out", "x", status="sent", subject="s", kind="request")
+    assert sent_in_last_day(db, one) == 3
+    assert sent_in_last_day(db, two) == 0

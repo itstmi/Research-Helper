@@ -73,8 +73,12 @@ function controls(clock, busy) {
     el("span", {}, `Sandbox clock: ${when(clock, true)}`), move(24, "Move 1 day"), move(24 * 7, "Move 1 week"), move(24 * 14, "Move 2 weeks")));
 }
 
+let polling = false;
+
 async function poll() {
   clearTimeout(timer);
+  if (polling) return;
+  polling = true;
   try {
     const data = await api(`/api/reviews/${reviewId}/events?after_id=${lastId}`);
     const first = lastId === 0;
@@ -91,6 +95,8 @@ async function poll() {
   } catch (error) {
     statusLine.textContent = error.message;
     timer = setTimeout(poll, 10000);
+  } finally {
+    polling = false;
   }
 }
 
@@ -99,9 +105,12 @@ async function start() {
     document.body.classList.add("in-sandbox");
     document.getElementById("mode").hidden = false;
   }
-  buildLamps();
-  buildFilters();
-  document.getElementById("guide").replaceChildren(guideCard("agents"));
+  // Built once. A retry only asks the server again.
+  if (!document.querySelector(".lamp")) {
+    buildLamps();
+    buildFilters();
+    document.getElementById("guide").replaceChildren(guideCard("agents"));
+  }
   try {
     const reviews = await api("/api/reviews");
     if (!reviews.length) {
@@ -114,6 +123,7 @@ async function start() {
     const wanted = Number(new URLSearchParams(location.search).get("review"));
     const review = reviews.find((r) => r.id === wanted) || reviews[0];
     reviewId = review.id;
+    log.replaceChildren();
     document.getElementById("review").textContent = `${review.title}, every decision with its reason and evidence`;
     poll();
   } catch (error) {

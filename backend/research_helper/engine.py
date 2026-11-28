@@ -1,3 +1,4 @@
+import asyncio
 import logging
 
 from google.adk.runners import InMemoryRunner
@@ -33,7 +34,8 @@ class Engine:
 
     async def tick(self):
         """One scheduler round: deliver mail, then wake every case that is due."""
-        for item in self.mail.fetch_new():
+        # Reading the mailbox talks to Google, so it runs off the event loop.
+        for item in await asyncio.to_thread(self.mail.fetch_new):
             self.db.update_case(item["case_id"], next_wake_at=self.db.now().isoformat(timespec="seconds"))
             self.db.log_event("mailbox", "reply_received", {"message_id": item["message_id"]}, case_id=item["case_id"])
         woken = []

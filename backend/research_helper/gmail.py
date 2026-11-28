@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlencode
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 log = logging.getLogger(__name__)
@@ -42,8 +43,12 @@ class TokenBox:
         return base64.b64encode(nonce + self.aead.encrypt(nonce, text.encode(), b"gmail")).decode()
 
     def open(self, sealed):
-        raw = base64.b64decode(sealed)
-        return self.aead.decrypt(raw[:12], raw[12:], b"gmail").decode()
+        try:
+            raw = base64.b64decode(sealed)
+            return self.aead.decrypt(raw[:12], raw[12:], b"gmail").decode()
+        except (InvalidTag, ValueError) as error:
+            # TOKEN_KEY changed or the row is damaged: treat it like a removed connection.
+            raise GmailRevoked("The stored Gmail token cannot be read, connect Gmail again") from error
 
 
 class Gmail:
@@ -78,14 +83,27 @@ class Gmail:
             params["login_hint"] = login_hint
         return f"{AUTH_URL}?{urlencode(params)}"
 
+    def _post(self, url, data):
+        try:
+            return self.http.post(url, data=data)
+        except httpx.HTTPError as error:
+            raise GmailError(f"Could not reach Google ({type(error).__name__})") from error
+
+    @staticmethod
+    def _json(response):
+        try:
+            return response.json()
+        except ValueError:
+            return {}
+
     def exchange(self, code):
-        response = self.http.post(TOKEN_URL, data={
+        response = self._post(TOKEN_URL, {
             "code": code, "client_id": self.client_id, "client_secret": self.client_secret,
             "redirect_uri": self.redirect_uri, "grant_type": "authorization_code",
         })
         if response.status_code != 200:
             raise GmailError(f"Google did not accept the sign-in ({response.status_code})")
-        return response.json()
+        return self._json(response)
 
     @staticmethod
     def has_all_scopes(tokens):
@@ -94,9 +112,9 @@ class Gmail:
 
     def revoke(self, refresh_token):
         try:
-            self.http.post(REVOKE_URL, data={"token": refresh_token})
-        except httpx.HTTPError:
-            log.warning("Could not reach Google to revoke a token; it was deleted here anyway")
+            self._post(REVOKE_URL, {"token": refresh_token})
+        except GmailError:
+            log.warning("Could not reach Google to revoke a token, it was deleted here anyway")
 
     # Tokens
 
@@ -110,16 +128,18 @@ class Gmail:
         cached = self._access.get(account["researcher_id"])
         if cached and cached[1] > time.time() + 60:
             return cached[0]
-        response = self.http.post(TOKEN_URL, data={
+        response = self._post(TOKEN_URL, {
             "refresh_token": self.refresh_token(account), "client_id": self.client_id,
             "client_secret": self.client_secret, "grant_type": "refresh_token",
         })
-        if response.status_code == 400 and response.json().get("error") == "invalid_grant":
+        if response.status_code == 400 and self._json(response).get("error") == "invalid_grant":
             self._access.pop(account["researcher_id"], None)
             raise GmailRevoked("Google no longer accepts this Gmail connection")
         if response.status_code != 200:
             raise GmailError(f"Could not refresh the Gmail sign-in ({response.status_code})")
-        data = response.json()
+        data = self._json(response)
+        if "access_token" not in data:
+            raise GmailError("Google sent an empty token")
         self._access[account["researcher_id"]] = (data["access_token"], time.time() + data.get("expires_in", 3600))
         return data["access_token"]
 
@@ -129,12 +149,15 @@ class Gmail:
     # Gmail API
 
     def _call(self, method, path, access, **kwargs):
-        response = self.http.request(method, f"{API}{path}", headers={"Authorization": f"Bearer {access}"}, **kwargs)
+        try:
+            response = self.http.request(method, f"{API}{path}", headers={"Authorization": f"Bearer {access}"}, **kwargs)
+        except httpx.HTTPError as error:
+            raise GmailError(f"Could not reach Gmail ({type(error).__name__})") from error
         if response.status_code == 401:
             raise GmailRevoked("Gmail refused the sign-in")
         if response.status_code >= 400:
             raise GmailError(f"Gmail answered {response.status_code} for {path.split('?')[0]}")
-        return response.json()
+        return self._json(response)
 
     def profile_email(self, access):
         return self._call("GET", "/profile", access)["emailAddress"]
@@ -146,7 +169,11 @@ class Gmail:
         return self._call("POST", "/messages/send", access, json=body)
 
     def message_header(self, access, message_id, name):
-        data = self._call("GET", f"/messages/{message_id}?format=metadata&metadataHeaders={name}", access)
+        """Best effort. Returns None if Gmail cannot answer, so a sent email is never treated as unsent."""
+        try:
+            data = self._call("GET", f"/messages/{message_id}?format=metadata&metadataHeaders={name}", access)
+        except GmailError:
+            return None
         for header in data.get("payload", {}).get("headers", []):
             if header["name"].lower() == name.lower():
                 return header["value"]

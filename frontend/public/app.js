@@ -650,7 +650,8 @@ function mailboxPanel(act) {
     try {
       await api("/api/gmail/disconnect", { method: "POST" });
       state.emailConnected = false; state.gmail = null;
-      route();
+      // Drop any "connected" notice from the address before drawing again.
+      if (location.hash === "#/account") route(); else location.hash = "#/account";
     } catch (error) { status.textContent = error.message; e.target.disabled = false; }
   } }, "Disconnect");
   return sidePanel("Mailbox",

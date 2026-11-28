@@ -85,6 +85,7 @@ class LiveMail:
         try:
             return self.gmail.access_token(account)
         except GmailRevoked:
+            self.gmail.forget(account["researcher_id"])
             # Access was removed on Google's side. Forget the token so the account page says so.
             self.db.delete_gmail_account(account["researcher_id"])
             self.db.log_event("mailbox", "gmail_disconnected", {"reason": "Google no longer accepts the connection"})
@@ -96,25 +97,34 @@ class LiveMail:
         access = self._access(account)
         thread = self.db.get_gmail_thread(case_id, to)
 
-        email = EmailMessage()
-        email["From"] = formataddr((researcher["name"], account["email"]))
-        email["To"] = to
-        email["Subject"] = subject
-        if thread and thread["last_header_id"]:
-            # Follow-ups stay in the same conversation in the author's inbox.
-            email["In-Reply-To"] = thread["last_header_id"]
-            email["References"] = thread["last_header_id"]
-        email.set_content(body)
+        try:
+            email = EmailMessage()
+            email["From"] = formataddr((researcher["name"], account["email"]))
+            email["To"] = to
+            email["Subject"] = subject
+            if thread and thread["last_header_id"]:
+                # Follow-ups stay in the same conversation in the author's inbox.
+                email["In-Reply-To"] = thread["last_header_id"]
+                email["References"] = thread["last_header_id"]
+            email.set_content(body)
+            raw = email.as_bytes()
+        except ValueError as error:
+            raise RuntimeError(f"The email could not be built: {error}") from error
 
-        sent = self.gmail.send(access, email.as_bytes(), thread_id=thread["thread_id"] if thread else None)
-        header_id = self.gmail.message_header(access, sent["id"], "Message-ID")
-        seen = (json.loads(thread["seen_ids"]) if thread else []) + [sent["id"]]
-        self.db.save_gmail_thread(case_id, researcher["id"], to, sent["threadId"], header_id, seen)
+        try:
+            sent = self.gmail.send(access, raw, thread_id=thread["thread_id"] if thread else None)
+        except GmailRevoked:
+            self.gmail.forget(researcher["id"])
+            raise
 
+        # From here the email has left. Record it first so it can never be sent twice.
         if message_id:
             self.db.update_message(message_id, status="sent")
         else:
             message_id = self.db.add_message(case_id, "out", body, status="sent", subject=subject, kind=kind)
+        seen = (json.loads(thread["seen_ids"]) if thread else []) + [sent["id"]]
+        header_id = self.gmail.message_header(access, sent["id"], "Message-ID") or (thread or {}).get("last_header_id")
+        self.db.save_gmail_thread(case_id, researcher["id"], to, sent["threadId"], header_id, seen)
         return message_id
 
     def fetch_new(self):
@@ -132,11 +142,15 @@ class LiveMail:
                     if message["id"] in seen:
                         continue
                     seen.append(message["id"])
-                    if "SENT" in message.get("labelIds", []):
-                        continue
-                    delivered.append(self._store_reply(access, row["case_id"], message))
-                self.db.mark_gmail_seen(row["id"], seen)
-            except GmailError:
+                    if "SENT" not in message.get("labelIds", []):
+                        delivered.append(self._store_reply(access, row["case_id"], message))
+                    # Saved after every message, so a failure later never stores the same reply twice.
+                    self.db.mark_gmail_seen(row["id"], seen)
+            except GmailRevoked:
+                self.gmail.forget(row["researcher_id"])
+                log.warning("Gmail access stopped for thread %s", row["id"])
+            except Exception:
+                # One bad thread must not stop the others or the agents.
                 log.warning("Could not read Gmail thread %s", row["id"], exc_info=True)
         return delivered
 
@@ -148,6 +162,6 @@ class LiveMail:
             try:
                 content = self.gmail.attachment(access, message["id"], item["id"])
                 store_file(self.db, self.files_dir, case_id, item["name"], content, message_id=message_id)
-            except ValueError as error:
+            except (ValueError, GmailError) as error:
                 self.db.log_event("mailbox", "file_skipped", {"name": item["name"], "reason": str(error)}, case_id=case_id)
         return {"case_id": case_id, "message_id": message_id}

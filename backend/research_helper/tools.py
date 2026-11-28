@@ -254,8 +254,7 @@ def check_email(db, case_id, researcher, contact, kind, body):
     if kind == "editor" and contact and contact["role"] != "editor":
         problems.append("Editor emails go only to the journal's editorial address")
 
-    since = (db.now() - timedelta(days=1)).isoformat(timespec="seconds")
-    if db.count_sent_since(since) >= DAILY_EMAIL_LIMIT:
+    if researcher and sent_in_last_day(db, researcher["id"]) >= DAILY_EMAIL_LIMIT:
         problems.append("Daily email limit reached")
     return problems
 
@@ -263,6 +262,11 @@ def check_email(db, case_id, researcher, contact, kind, body):
 def _parse(stamp):
     from datetime import datetime
     return datetime.fromisoformat(stamp)
+
+
+def sent_in_last_day(db, researcher_id):
+    since = (db.now() - timedelta(days=1)).isoformat(timespec="seconds")
+    return db.count_sent_since(since, researcher_id)
 
 
 def approve_review(db, mail, researcher_id, review_id):
@@ -276,6 +280,9 @@ def approve_review(db, mail, researcher_id, review_id):
             (researcher_id, review_id),
         ).fetchall()
     for row in rows:
+        if sent_in_last_day(db, researcher_id) >= DAILY_EMAIL_LIMIT:
+            # The rest wait for tomorrow. Approving again then sends them.
+            break
         to = db.get_setting(f"pending_to_{row['id']}")
         mail.send(row["case_id"], to, row["subject"], row["body"], kind=row["kind"], message_id=row["id"])
         db.log_event("researcher", "approved_email", {"message_id": row["id"], "to": to}, case_id=row["case_id"])

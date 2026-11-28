@@ -346,11 +346,14 @@ class Database:
             return cur.lastrowid
 
     def update_message(self, message_id, status=None, label=None, external_id=None):
+        # A draft that is sent later takes the send time, so the daily cap and the 14 day reminder
+        # count from when it really went out.
+        sent_at = self._stamp() if status == "sent" else None
         with self.connect() as conn:
             conn.execute(
                 "UPDATE messages SET status = COALESCE(?, status), label = COALESCE(?, label), "
-                "external_id = COALESCE(?, external_id) WHERE id = ?",
-                (status, label, external_id, message_id),
+                "external_id = COALESCE(?, external_id), created_at = COALESCE(?, created_at) WHERE id = ?",
+                (status, label, external_id, sent_at, message_id),
             )
 
     def get_message(self, message_id):
@@ -377,13 +380,16 @@ class Database:
             rows = conn.execute("SELECT * FROM messages WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
         return [dict(r) for r in rows]
 
-    def count_sent_since(self, since_iso):
+    def count_sent_since(self, since_iso, researcher_id=None):
+        """Emails sent since a time. With a researcher, only that researcher's mailbox counts."""
+        sql = ("SELECT COUNT(*) AS n FROM messages m JOIN cases c ON c.id = m.case_id JOIN reviews r ON r.id = c.review_id "
+               "WHERE m.direction = 'out' AND m.status = 'sent' AND m.created_at >= ?")
+        params = [since_iso]
+        if researcher_id is not None:
+            sql += " AND r.researcher_id = ?"
+            params.append(researcher_id)
         with self.connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM messages WHERE direction = 'out' AND status = 'sent' "
-                "AND created_at >= ?",
-                (since_iso,),
-            ).fetchone()
+            row = conn.execute(sql, params).fetchone()
         return row["n"]
 
     def add_file(self, case_id, filename, sha256, size, path, message_id=None):
@@ -489,6 +495,10 @@ class Database:
                 "thread_id = excluded.thread_id, last_header_id = excluded.last_header_id, seen_ids = excluded.seen_ids",
                 (case_id, researcher_id, recipient.lower(), thread_id, header_id, json.dumps(seen_ids)),
             )
+
+    def clear_gmail_threads(self, researcher_id):
+        with self.connect() as conn:
+            conn.execute("DELETE FROM gmail_threads WHERE researcher_id = ?", (researcher_id,))
 
     def list_gmail_threads(self):
         with self.connect() as conn:
