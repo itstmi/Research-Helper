@@ -1,0 +1,113 @@
+import os
+
+import pytest
+
+pytest.importorskip("fastapi")
+
+
+@pytest.fixture(scope="module")
+def api(tmp_path_factory):
+    folder = tmp_path_factory.mktemp("api")
+    os.environ.update({
+        "DATABASE_PATH": str(folder / "live.db"),
+        "SANDBOX_DATABASE_PATH": str(folder / "sandbox.db"),
+        "FILES_DIR": str(folder / "files"),
+        "SANDBOX_FILES_DIR": str(folder / "sandbox_files"),
+        "SIGNUP_CODE": "night owl",
+        "TURNSTILE_SECRET": "test-secret",
+        # Empty so tests never use the real Google client from backend/.env.
+        "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "TOKEN_KEY": "",
+    })
+    import importlib
+
+    from research_helper import config
+    importlib.reload(config)
+    from research_helper import api as module
+    importlib.reload(module)
+
+    async def always_human(token, ip):
+        return token == "ok"
+
+    module.turnstile_ok = always_human
+    return module
+
+
+@pytest.fixture
+def client(api):
+    from fastapi.testclient import TestClient
+    # No "with": the lifespan (Gemini, scheduler) is not started in tests.
+    return TestClient(api.app, base_url="https://testserver")
+
+
+def signup(client, email, code="Night Owl ", token="ok"):
+    return client.post("/api/signup", json={
+        "email": email, "password": "a long enough password", "name": "Test Person",
+        "orcid": "0000-0002-1825-0097", "institution": "AKU", "access_code": code, "turnstile_token": token,
+    })
+
+
+def test_signup_needs_human_check_and_access_code(client):
+    assert signup(client, "a@uni.edu.pk", token="bad").status_code == 400
+    assert signup(client, "a@uni.edu.pk", code="wrong").status_code == 400
+    assert signup(client, "a@uni.edu.pk").status_code == 200
+    assert client.get("/api/me").json()["researcher"]["email"] == "a@uni.edu.pk"
+
+
+def test_pages_need_login(api):
+    from fastapi.testclient import TestClient
+    anonymous = TestClient(api.app, base_url="https://testserver")
+    assert anonymous.get("/api/reviews").status_code == 401
+    assert anonymous.get("/api/reviews?mode=sandbox").status_code == 401
+
+
+def test_sandbox_and_live_are_separate(client):
+    signup(client, "b@uni.edu.pk")
+    created = client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234"})
+    assert created.status_code == 200
+    review_id = created.json()["id"]
+    assert len(client.get(f"/api/reviews/{review_id}/cases?mode=sandbox").json()) == 8
+    assert client.get("/api/reviews").json() == []
+    assert client.post(f"/api/reviews/{review_id}/advance?mode=sandbox", json={"hours": 24}).status_code == 200
+
+
+def test_live_review_checks_dois_and_never_sends(client):
+    signup(client, "c@uni.edu.pk")
+    bad = client.post("/api/reviews", json={"title": "Live review", "prospero_id": "CRD420260001234", "dois": ["not a doi"]})
+    assert bad.status_code == 400
+    good = client.post("/api/reviews", json={"title": "Live review", "prospero_id": "CRD420260001234",
+                                             "dois": ["https://doi.org/10.1000/ABC", "10.1000/abc"]})
+    review_id = good.json()["id"]
+    assert len(client.get(f"/api/reviews/{review_id}/cases").json()) == 1
+    assert client.post(f"/api/reviews/{review_id}/approve").status_code == 400
+    assert client.post(f"/api/reviews/{review_id}/advance", json={"hours": 24}).status_code == 400
+
+
+def test_other_researcher_cannot_open_a_case(api):
+    from fastapi.testclient import TestClient
+    owner = TestClient(api.app, base_url="https://testserver")
+    signup(owner, "d@uni.edu.pk")
+    review_id = owner.post("/api/reviews?mode=sandbox", json={"title": "Private review", "prospero_id": "CRD420260001234"}).json()["id"]
+    case_id = owner.get(f"/api/reviews/{review_id}/cases?mode=sandbox").json()[0]["id"]
+
+    stranger = TestClient(api.app, base_url="https://testserver")
+    signup(stranger, "e@uni.edu.pk")
+    assert stranger.get(f"/api/cases/{case_id}?mode=sandbox").status_code == 404
+    assert stranger.get(f"/api/reviews/{review_id}/events?mode=sandbox").status_code == 404
+
+
+def test_activity_needs_login_and_reports_the_cap(api, client):
+    from fastapi.testclient import TestClient
+    assert TestClient(api.app, base_url="https://testserver").get("/api/activity").status_code == 401
+    signup(client, "cap@uni.edu.pk")
+    data = client.get("/api/activity").json()
+    assert data["daily_limit"] == 40 and data["sent_24h"] == 0 and data["left_24h"] == 40
+    assert data["email_connected"] is False
+
+
+def test_gmail_routes_are_safe_without_setup(api, client):
+    signup(client, "mail@uni.edu.pk")
+    assert client.post("/api/gmail/start").status_code == 503
+    back = client.get("/api/gmail/callback?state=made-up&code=x", follow_redirects=False)
+    assert back.status_code == 303 and back.headers["location"].endswith("#/account?gmail=expired")
+    assert client.post("/api/gmail/disconnect").json() == {"ok": True}
+    assert client.get("/api/me").json()["email_connected"] is False

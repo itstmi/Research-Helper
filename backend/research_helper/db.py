@@ -1,0 +1,503 @@
+import json
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS researchers (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    orcid TEXT,
+    institution TEXT,
+    supervisor TEXT,
+    password_hash TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    researcher_id INTEGER NOT NULL REFERENCES researchers(id),
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY,
+    researcher_id INTEGER NOT NULL REFERENCES researchers(id),
+    title TEXT NOT NULL,
+    prospero_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cases (
+    id INTEGER PRIMARY KEY,
+    review_id INTEGER NOT NULL REFERENCES reviews(id),
+    doi TEXT NOT NULL,
+    title TEXT,
+    statement TEXT,
+    state TEXT NOT NULL DEFAULT 'new',
+    step TEXT NOT NULL DEFAULT 'request',
+    next_wake_at TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (review_id, doi)
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    name TEXT,
+    email TEXT NOT NULL,
+    role TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    source_excerpt TEXT NOT NULL,
+    verified INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    contact_id INTEGER REFERENCES contacts(id),
+    direction TEXT NOT NULL CHECK (direction IN ('out', 'in')),
+    kind TEXT,
+    subject TEXT,
+    body TEXT NOT NULL,
+    label TEXT,
+    status TEXT NOT NULL,
+    external_id TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS files (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    message_id INTEGER REFERENCES messages(id),
+    filename TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER REFERENCES cases(id),
+    agent TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sandbox_queue (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    reply TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    delivered INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS gmail_accounts (
+    researcher_id INTEGER PRIMARY KEY REFERENCES researchers(id),
+    email TEXT NOT NULL,
+    refresh_token TEXT NOT NULL,
+    connected_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state_hash TEXT PRIMARY KEY,
+    researcher_id INTEGER NOT NULL REFERENCES researchers(id),
+    created_at TEXT NOT NULL
+);
+
+-- Only threads the agents started are ever read.
+CREATE TABLE IF NOT EXISTS gmail_threads (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    researcher_id INTEGER NOT NULL REFERENCES researchers(id),
+    recipient TEXT NOT NULL,
+    thread_id TEXT NOT NULL,
+    last_header_id TEXT,
+    seen_ids TEXT NOT NULL DEFAULT '[]',
+    UNIQUE (case_id, recipient)
+);
+
+CREATE INDEX IF NOT EXISTS idx_cases_wake ON cases (next_wake_at);
+CREATE INDEX IF NOT EXISTS idx_events_case ON events (case_id);
+CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
+"""
+
+
+class Database:
+    def __init__(self, path):
+        self.path = path
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as conn:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(SCHEMA)
+
+    @contextmanager
+    def connect(self):
+        conn = sqlite3.connect(self.path, timeout=10)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    # Time can be moved forward in sandbox mode, so every timestamp goes through here.
+    def now(self):
+        offset = float(self.get_setting("clock_offset_hours", "0"))
+        return datetime.now(timezone.utc) + timedelta(hours=offset)
+
+    def _stamp(self):
+        return self.now().isoformat(timespec="seconds")
+
+    def get_setting(self, key, default=None):
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else default
+
+    def set_setting(self, key, value):
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                (key, str(value)),
+            )
+
+    def skip_time(self, hours):
+        current = float(self.get_setting("clock_offset_hours", "0"))
+        self.set_setting("clock_offset_hours", current + hours)
+
+    def add_researcher(self, email, name, orcid=None, institution=None, supervisor=None, password_hash=None):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO researchers (email, name, orcid, institution, supervisor, password_hash, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (email.lower(), name, orcid, institution, supervisor, password_hash, self._stamp()),
+            )
+            return cur.lastrowid
+
+    def mirror_researcher(self, researcher):
+        """Copy an account into another database with the same id (used by the sandbox)."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO researchers (id, email, name, orcid, institution, supervisor, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET email = excluded.email, name = excluded.name, "
+                "orcid = excluded.orcid, institution = excluded.institution, supervisor = excluded.supervisor",
+                (researcher["id"], researcher["email"], researcher["name"], researcher["orcid"],
+                 researcher["institution"], researcher["supervisor"], self._stamp()),
+            )
+
+    def get_researcher_by_email(self, email):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM researchers WHERE email = ?", (email.lower(),)).fetchone()
+        return dict(row) if row else None
+
+    def get_researcher(self, researcher_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, email, name, orcid, institution, supervisor FROM researchers WHERE id = ?",
+                (researcher_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    # Session times use the real clock, not the sandbox clock.
+    def add_session(self, token_hash, researcher_id, expires_at):
+        with self.connect() as conn:
+            conn.execute("INSERT INTO sessions (token_hash, researcher_id, expires_at) VALUES (?, ?, ?)",
+                         (token_hash, researcher_id, expires_at))
+
+    def session_researcher(self, token_hash, now_iso):
+        with self.connect() as conn:
+            row = conn.execute("SELECT researcher_id FROM sessions WHERE token_hash = ? AND expires_at > ?",
+                               (token_hash, now_iso)).fetchone()
+        return row["researcher_id"] if row else None
+
+    def delete_session(self, token_hash):
+        with self.connect() as conn:
+            conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
+
+    def list_reviews(self, researcher_id):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM reviews WHERE researcher_id = ? ORDER BY id DESC",
+                                (researcher_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def list_review_events(self, review_id, researcher_id, after_id=0):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT e.* FROM events e JOIN cases c ON c.id = e.case_id JOIN reviews r ON r.id = c.review_id "
+                "WHERE r.id = ? AND r.researcher_id = ? AND e.id > ? ORDER BY e.id LIMIT 500",
+                (review_id, researcher_id, after_id),
+            ).fetchall()
+        events = []
+        for row in rows:
+            item = dict(row)
+            item["detail"] = json.loads(item["detail"])
+            events.append(item)
+        return events
+
+    def add_review(self, researcher_id, title, prospero_id=None):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO reviews (researcher_id, title, prospero_id, created_at) VALUES (?, ?, ?, ?)",
+                (researcher_id, title, prospero_id, self._stamp()),
+            )
+            return cur.lastrowid
+
+    def get_review(self, review_id, researcher_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM reviews WHERE id = ? AND researcher_id = ?", (review_id, researcher_id)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def add_case(self, review_id, doi, title=None, statement=None):
+        stamp = self._stamp()
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO cases (review_id, doi, title, statement, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (review_id, doi.strip().lower(), title, statement, stamp, stamp),
+            )
+            return cur.lastrowid
+
+    def get_case(self, case_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM cases WHERE id = ?", (case_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_case_for_researcher(self, case_id, researcher_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT c.* FROM cases c JOIN reviews r ON r.id = c.review_id "
+                "WHERE c.id = ? AND r.researcher_id = ?",
+                (case_id, researcher_id),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_cases(self, review_id, researcher_id):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT c.* FROM cases c JOIN reviews r ON r.id = c.review_id "
+                "WHERE c.review_id = ? AND r.researcher_id = ? ORDER BY c.id",
+                (review_id, researcher_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    _CASE_FIELDS = {"title", "statement", "state", "step", "next_wake_at"}
+
+    def update_case(self, case_id, **fields):
+        unknown = set(fields) - self._CASE_FIELDS
+        if unknown:
+            raise ValueError(f"Unknown case fields: {sorted(unknown)}")
+        if not fields:
+            return
+        # Column names come only from the allow-list above, values are bound.
+        assignments = ", ".join(f"{name} = ?" for name in fields)
+        values = list(fields.values()) + [self._stamp(), case_id]
+        with self.connect() as conn:
+            conn.execute(f"UPDATE cases SET {assignments}, updated_at = ? WHERE id = ?", values)
+
+    def due_cases(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM cases WHERE next_wake_at IS NOT NULL AND next_wake_at <= ? "
+                "AND state NOT IN ('closed') ORDER BY next_wake_at",
+                (self._stamp(),),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_contact(self, case_id, email, role, source_url, source_excerpt, name=None, verified=False):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO contacts (case_id, name, email, role, source_url, source_excerpt, verified, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (case_id, name, email.lower(), role, source_url, source_excerpt, int(verified), self._stamp()),
+            )
+            return cur.lastrowid
+
+    def list_contacts(self, case_id):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM contacts WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_message(self, case_id, direction, body, status, subject=None, contact_id=None,
+                    label=None, external_id=None, kind=None):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO messages (case_id, contact_id, direction, kind, subject, body, label, status, "
+                "external_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (case_id, contact_id, direction, kind, subject, body, label, status, external_id, self._stamp()),
+            )
+            return cur.lastrowid
+
+    def update_message(self, message_id, status=None, label=None, external_id=None):
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE messages SET status = COALESCE(?, status), label = COALESCE(?, label), "
+                "external_id = COALESCE(?, external_id) WHERE id = ?",
+                (status, label, external_id, message_id),
+            )
+
+    def get_message(self, message_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_file(self, file_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_researcher_for_case(self, case_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT p.*, r.id AS review_id, r.title AS review_title, r.prospero_id FROM cases c "
+                "JOIN reviews r ON r.id = c.review_id JOIN researchers p ON p.id = r.researcher_id WHERE c.id = ?",
+                (case_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def list_messages(self, case_id):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM messages WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_sent_since(self, since_iso):
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM messages WHERE direction = 'out' AND status = 'sent' "
+                "AND created_at >= ?",
+                (since_iso,),
+            ).fetchone()
+        return row["n"]
+
+    def add_file(self, case_id, filename, sha256, size, path, message_id=None):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO files (case_id, message_id, filename, sha256, size, path, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (case_id, message_id, filename, sha256, size, path, self._stamp()),
+            )
+            return cur.lastrowid
+
+    def list_files(self, case_id):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT * FROM files WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def queue_sandbox_reply(self, case_id, reply, due_at):
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO sandbox_queue (case_id, reply, due_at) VALUES (?, ?, ?)",
+                (case_id, json.dumps(reply), due_at),
+            )
+
+    def take_due_sandbox_replies(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM sandbox_queue WHERE delivered = 0 AND due_at <= ? ORDER BY due_at",
+                (self._stamp(),),
+            ).fetchall()
+            conn.executemany("UPDATE sandbox_queue SET delivered = 1 WHERE id = ?", [(r["id"],) for r in rows])
+        return [{"case_id": r["case_id"], "reply": json.loads(r["reply"])} for r in rows]
+
+    def log_event(self, agent, action, detail, case_id=None):
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO events (case_id, agent, action, detail, created_at) VALUES (?, ?, ?, ?, ?)",
+                (case_id, agent, action, json.dumps(detail, ensure_ascii=False), self._stamp()),
+            )
+            return cur.lastrowid
+
+    def list_events(self, case_id=None, after_id=0):
+        query = "SELECT * FROM events WHERE id > ?"
+        params = [after_id]
+        if case_id is not None:
+            query += " AND case_id = ?"
+            params.append(case_id)
+        with self.connect() as conn:
+            rows = conn.execute(query + " ORDER BY id", params).fetchall()
+        events = []
+        for row in rows:
+            item = dict(row)
+            item["detail"] = json.loads(item["detail"])
+            events.append(item)
+        return events
+
+    # Gmail connection. The refresh token arrives here already encrypted.
+    def save_gmail_account(self, researcher_id, email, refresh_token_encrypted):
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO gmail_accounts (researcher_id, email, refresh_token, connected_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(researcher_id) DO UPDATE SET email = excluded.email, "
+                "refresh_token = excluded.refresh_token, connected_at = excluded.connected_at",
+                (researcher_id, email.lower(), refresh_token_encrypted, datetime.now(timezone.utc).isoformat(timespec="seconds")),
+            )
+
+    def get_gmail_account(self, researcher_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM gmail_accounts WHERE researcher_id = ?", (researcher_id,)).fetchone()
+        return dict(row) if row else None
+
+    def delete_gmail_account(self, researcher_id):
+        with self.connect() as conn:
+            conn.execute("DELETE FROM gmail_accounts WHERE researcher_id = ?", (researcher_id,))
+
+    def add_oauth_state(self, state_hash, researcher_id):
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(timespec="seconds")
+        with self.connect() as conn:
+            conn.execute("DELETE FROM oauth_states WHERE created_at < ?", (cutoff,))
+            conn.execute("INSERT INTO oauth_states (state_hash, researcher_id, created_at) VALUES (?, ?, ?)",
+                         (state_hash, researcher_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
+
+    def take_oauth_state(self, state_hash):
+        """Use a state once. Returns the researcher id, or None if unknown or older than 15 minutes."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(timespec="seconds")
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM oauth_states WHERE state_hash = ?", (state_hash,)).fetchone()
+            conn.execute("DELETE FROM oauth_states WHERE state_hash = ?", (state_hash,))
+        if not row or row["created_at"] < cutoff:
+            return None
+        return row["researcher_id"]
+
+    def get_gmail_thread(self, case_id, recipient):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM gmail_threads WHERE case_id = ? AND recipient = ?",
+                               (case_id, recipient.lower())).fetchone()
+        return dict(row) if row else None
+
+    def save_gmail_thread(self, case_id, researcher_id, recipient, thread_id, header_id, seen_ids):
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO gmail_threads (case_id, researcher_id, recipient, thread_id, last_header_id, seen_ids) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(case_id, recipient) DO UPDATE SET "
+                "thread_id = excluded.thread_id, last_header_id = excluded.last_header_id, seen_ids = excluded.seen_ids",
+                (case_id, researcher_id, recipient.lower(), thread_id, header_id, json.dumps(seen_ids)),
+            )
+
+    def list_gmail_threads(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT t.* FROM gmail_threads t JOIN cases c ON c.id = t.case_id "
+                "WHERE c.state NOT IN ('closed', 'data_received')"
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_gmail_seen(self, thread_row_id, seen_ids):
+        with self.connect() as conn:
+            conn.execute("UPDATE gmail_threads SET seen_ids = ? WHERE id = ?", (json.dumps(seen_ids), thread_row_id))

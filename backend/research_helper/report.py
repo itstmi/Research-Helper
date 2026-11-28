@@ -1,0 +1,70 @@
+"""PRISMA 2020 item 9 summary, built only from the database. No model writes any part of it."""
+
+
+def prisma_report(db, review_id, researcher_id):
+    review = db.get_review(review_id, researcher_id)
+    if not review:
+        return None
+    cases = db.list_cases(review_id, researcher_id)
+    rows = []
+    totals = {"papers": len(cases), "requested": 0, "replied": 0, "data_received": 0, "partial": 0,
+              "refused": 0, "needs_researcher": 0, "no_response": 0, "not_eligible": 0}
+
+    for case in cases:
+        messages = db.list_messages(case["id"])
+        sent = [m for m in messages if m["direction"] == "out" and m["status"] == "sent"]
+        labels = [m["label"] for m in messages if m["direction"] == "in" and m["label"]]
+        files = db.list_files(case["id"])
+        contacts = db.list_contacts(case["id"])
+
+        if case["state"] == "closed" and not sent:
+            outcome = "not eligible (no 'upon request' statement)"
+            totals["not_eligible"] += 1
+        elif "partial_data" in labels:
+            outcome = "partial data received"
+            totals["partial"] += 1
+        elif files:
+            outcome = "data received"
+            totals["data_received"] += 1
+        elif "refused" in labels:
+            outcome = "refused"
+            totals["refused"] += 1
+        elif case["state"] == "waiting_researcher":
+            outcome = "waiting for researcher (agreement or protocol requested)"
+            totals["needs_researcher"] += 1
+        elif sent:
+            outcome = "no response yet" if case["state"] != "closed" else "no response"
+            totals["no_response"] += 1
+        else:
+            outcome = "not contacted yet"
+
+        if sent:
+            totals["requested"] += 1
+        if any(label not in ("bounce", "out_of_office") for label in labels):
+            totals["replied"] += 1
+
+        rows.append({
+            "case_id": case["id"],
+            "doi": case["doi"],
+            "title": case["title"],
+            "contacts": [f"{c['role']}: {c['email']}" for c in contacts],
+            "emails_sent": [{"kind": m["kind"], "date": m["created_at"][:10]} for m in sent],
+            "reply_labels": labels,
+            "files": [{"name": f["filename"], "sha256": f["sha256"], "size": f["size"]} for f in files],
+            "outcome": outcome,
+        })
+
+    text = (
+        f"For {totals['papers']} included studies that stated data were available on request, we contacted "
+        f"the study investigators by email to request anonymised individual participant data. "
+        f"Requests were sent for {totals['requested']} studies, with one reminder after 14 days, followed by a "
+        f"co-author and, where the journal had a data sharing policy, the editorial office. "
+        f"Investigators replied for {totals['replied']} studies. Complete data were received for "
+        f"{totals['data_received']} studies and partial data for {totals['partial']}. "
+        f"{totals['refused']} requests were declined, {totals['needs_researcher']} required a data use agreement "
+        f"or protocol, and {totals['no_response']} received no response. "
+        f"Received files were stored unchanged with SHA-256 checksums. Correspondence was managed with "
+        f"Research Helper, an AI agent tool; all emails were approved by the review team before the first "
+        f"request and no data were generated or altered by AI."
+    )
+    return {"review": review, "totals": totals, "studies": rows, "methods_text": text}

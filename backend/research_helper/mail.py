@@ -1,0 +1,153 @@
+import json
+import logging
+from datetime import timedelta
+from email.message import EmailMessage
+from email.utils import formataddr
+
+from research_helper import sandbox_data
+from research_helper.files import store_file
+from research_helper.gmail import GmailError, GmailRevoked, read_message
+
+log = logging.getLogger(__name__)
+
+SANDBOX_DOMAIN = "@example.org"
+
+
+class SandboxMail:
+    """Mailbox for demo mode. Fake authors answer on a schedule; the clock can be moved forward."""
+
+    def __init__(self, db, files_dir):
+        self.db = db
+        self.files_dir = files_dir
+
+    def connected_for(self, researcher_id):
+        return True
+
+    def send(self, case_id, to, subject, body, kind="request", message_id=None):
+        """Send now. Pass message_id to send a message that was waiting for approval."""
+        if not to.lower().endswith(SANDBOX_DOMAIN):
+            raise ValueError("Sandbox mode only sends to example.org addresses")
+        if message_id:
+            self.db.update_message(message_id, status="sent")
+        else:
+            message_id = self.db.add_message(case_id, "out", body, status="sent", subject=subject, kind=kind)
+
+        paper, author = sandbox_data.author_by_email(to)
+        if author:
+            replies = sandbox_data.replies_for(author["scenario"], paper, author, kind)
+            sender = author["email"]
+        elif to.lower().startswith("editor."):
+            replies = sandbox_data.editor_reply(None)
+            sender = to.lower()
+        else:
+            replies = []
+            sender = None
+
+        for hours, reply in replies:
+            reply = {**reply, "from": reply.get("from") or sender}
+            due = (self.db.now() + timedelta(hours=hours)).isoformat(timespec="seconds")
+            self.db.queue_sandbox_reply(case_id, reply, due)
+        return message_id
+
+    def fetch_new(self):
+        """Deliver replies whose time has come. Returns the new incoming message ids."""
+        delivered = []
+        for item in self.db.take_due_sandbox_replies():
+            reply = item["reply"]
+            body = f"From: {reply['from']}\nSubject: {reply['subject']}\n\n{reply['body']}"
+            message_id = self.db.add_message(item["case_id"], "in", body, status="received", subject=reply["subject"])
+            if reply.get("file"):
+                store_file(self.db, self.files_dir, item["case_id"], reply["file"]["name"],
+                           reply["file"]["content"], message_id=message_id)
+            delivered.append({"case_id": item["case_id"], "message_id": message_id})
+        return delivered
+
+
+class LiveMail:
+    """Real email for live reviews, through each researcher's own Gmail.
+    Only threads the agents started are read; nothing else in the mailbox is stored."""
+
+    def __init__(self, db, gmail, files_dir):
+        self.db = db
+        self.gmail = gmail
+        self.files_dir = files_dir
+
+    def connected_for(self, researcher_id):
+        return bool(self.gmail.configured and self.db.get_gmail_account(researcher_id))
+
+    def _account(self, researcher_id):
+        account = self.db.get_gmail_account(researcher_id) if self.gmail.configured else None
+        if not account:
+            raise RuntimeError("Gmail is not connected. The email stays saved for your approval.")
+        return account
+
+    def _access(self, account):
+        try:
+            return self.gmail.access_token(account)
+        except GmailRevoked:
+            # Access was removed on Google's side. Forget the token so the account page says so.
+            self.db.delete_gmail_account(account["researcher_id"])
+            self.db.log_event("mailbox", "gmail_disconnected", {"reason": "Google no longer accepts the connection"})
+            raise
+
+    def send(self, case_id, to, subject, body, kind="request", message_id=None):
+        researcher = self.db.get_researcher_for_case(case_id)
+        account = self._account(researcher["id"])
+        access = self._access(account)
+        thread = self.db.get_gmail_thread(case_id, to)
+
+        email = EmailMessage()
+        email["From"] = formataddr((researcher["name"], account["email"]))
+        email["To"] = to
+        email["Subject"] = subject
+        if thread and thread["last_header_id"]:
+            # Follow-ups stay in the same conversation in the author's inbox.
+            email["In-Reply-To"] = thread["last_header_id"]
+            email["References"] = thread["last_header_id"]
+        email.set_content(body)
+
+        sent = self.gmail.send(access, email.as_bytes(), thread_id=thread["thread_id"] if thread else None)
+        header_id = self.gmail.message_header(access, sent["id"], "Message-ID")
+        seen = (json.loads(thread["seen_ids"]) if thread else []) + [sent["id"]]
+        self.db.save_gmail_thread(case_id, researcher["id"], to, sent["threadId"], header_id, seen)
+
+        if message_id:
+            self.db.update_message(message_id, status="sent")
+        else:
+            message_id = self.db.add_message(case_id, "out", body, status="sent", subject=subject, kind=kind)
+        return message_id
+
+    def fetch_new(self):
+        """Read new messages in the agents' own threads. Returns the new incoming message ids."""
+        delivered = []
+        for row in self.db.list_gmail_threads():
+            try:
+                account = self.db.get_gmail_account(row["researcher_id"])
+                if not account or not self.gmail.configured:
+                    continue
+                access = self._access(account)
+                thread = self.gmail.thread(access, row["thread_id"])
+                seen = json.loads(row["seen_ids"])
+                for message in thread.get("messages", []):
+                    if message["id"] in seen:
+                        continue
+                    seen.append(message["id"])
+                    if "SENT" in message.get("labelIds", []):
+                        continue
+                    delivered.append(self._store_reply(access, row["case_id"], message))
+                self.db.mark_gmail_seen(row["id"], seen)
+            except GmailError:
+                log.warning("Could not read Gmail thread %s", row["id"], exc_info=True)
+        return delivered
+
+    def _store_reply(self, access, case_id, message):
+        reply = read_message(message)
+        body = f"From: {reply['from']}\nSubject: {reply['subject']}\n\n{reply['text']}"
+        message_id = self.db.add_message(case_id, "in", body, status="received", subject=reply["subject"])
+        for item in reply["attachments"]:
+            try:
+                content = self.gmail.attachment(access, message["id"], item["id"])
+                store_file(self.db, self.files_dir, case_id, item["name"], content, message_id=message_id)
+            except ValueError as error:
+                self.db.log_event("mailbox", "file_skipped", {"name": item["name"], "reason": str(error)}, case_id=case_id)
+        return {"case_id": case_id, "message_id": message_id}

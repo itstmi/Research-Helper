@@ -1,0 +1,283 @@
+"""Tools the agents call. Rules live here so a wrong agent decision is stopped in code."""
+import re
+from datetime import timedelta
+
+from research_helper import sandbox_data
+from research_helper.files import describe_table, verify_checksum
+from research_helper.sources import email_in_source, find_upon_request
+
+STEPS = ["request", "reminder", "coauthor", "editor", "closed"]
+REMINDER_AFTER_HOURS = 14 * 24
+DAILY_EMAIL_LIMIT = 40
+REPLY_LABELS = {
+    "data_sent", "partial_data", "refused", "bounce", "dua_required", "protocol_required",
+    "out_of_office", "ask_other_author", "editor_reply", "other",
+}
+CASE_STATES = {"working", "waiting_reply", "waiting_researcher", "data_received", "closed"}
+
+
+class Context:
+    def __init__(self, db, mail, files_dir, sources=None, sandbox=True):
+        self.db = db
+        self.mail = mail
+        self.files_dir = files_dir
+        self.sources = sources
+        self.sandbox = sandbox
+
+
+def _paper(ctx, case):
+    if ctx.sandbox:
+        paper = sandbox_data.paper_by_doi(case["doi"])
+        if not paper:
+            return None
+        return {
+            "title": paper["title"], "journal": paper["journal"], "year": paper["year"],
+            "text": sandbox_data.full_text(paper), "statement": paper["statement"],
+            "authors": [{"name": a["name"], "corresponding": a["corresponding"]} for a in paper["authors"]],
+            "reported": paper["reported"], "source_url": f"sandbox://{case['doi']}",
+        }
+    if not ctx.sources:
+        return None
+    return ctx.sources(case["doi"])
+
+
+def build_tools(ctx):
+    db = ctx.db
+
+    def log(case_id, agent, action, detail):
+        db.log_event(agent, action, detail, case_id=case_id)
+
+    # Shared
+
+    def read_case(case_id: int) -> dict:
+        """Current state of one case: paper, contacts, messages (newest last), files and recent decisions."""
+        case = db.get_case(case_id)
+        if not case:
+            return {"error": "No such case"}
+        researcher = db.get_researcher_for_case(case_id)
+        return {
+            "case": case,
+            "researcher": {k: researcher[k] for k in ("name", "orcid", "institution", "supervisor",
+                                                       "review_title", "prospero_id")},
+            "contacts": db.list_contacts(case_id),
+            "messages": [
+                {k: m[k] for k in ("id", "direction", "kind", "subject", "label", "status", "created_at")}
+                | {"body": m["body"][:1500]}
+                for m in db.list_messages(case_id)
+            ],
+            "files": [{k: f[k] for k in ("id", "filename", "size", "sha256", "created_at")} for f in db.list_files(case_id)],
+            "recent_decisions": db.list_events(case_id=case_id)[-10:],
+            "now": db.now().isoformat(timespec="seconds"),
+        }
+
+    def read_paper(case_id: int) -> dict:
+        """Title, authors, full text and the data availability statement of the case's paper."""
+        case = db.get_case(case_id)
+        paper = _paper(ctx, case) if case else None
+        if not paper:
+            return {"error": "Paper not found. Check the DOI."}
+        found = find_upon_request(paper.get("statement") or paper["text"])
+        if case["statement"] is None:
+            db.update_case(case_id, title=paper["title"], statement=found)
+        return paper | {"upon_request_sentence": found}
+
+    # Orchestrator
+
+    def record_decision(case_id: int, decision: str, reason: str) -> dict:
+        """Write the orchestrator's decision and its reason to the case log."""
+        log(case_id, "orchestrator", "decision", {"decision": decision, "reason": reason})
+        return {"ok": True}
+
+    def set_next_step(case_id: int, step: str, state: str, wake_in_hours: float, reason: str) -> dict:
+        """Move the case to a step (request, reminder, coauthor, editor, closed), set its state
+        (working, waiting_reply, waiting_researcher, data_received, closed) and when to wake up again."""
+        case = db.get_case(case_id)
+        if step not in STEPS:
+            return {"error": f"step must be one of {STEPS}"}
+        if state not in CASE_STATES:
+            return {"error": f"state must be one of {sorted(CASE_STATES)}"}
+        if STEPS.index(step) < STEPS.index(case["step"]):
+            return {"error": f"Cannot go back from {case['step']} to {step}"}
+        if step == "reminder" and case["step"] == "request":
+            sent = [m for m in db.list_messages(case_id) if m["direction"] == "out" and m["status"] == "sent"]
+            if not sent:
+                return {"error": "No request has been sent yet"}
+        wake = None
+        if step != "closed" and state not in ("closed", "data_received"):
+            wake = (db.now() + timedelta(hours=max(wake_in_hours, 0))).isoformat(timespec="seconds")
+        db.update_case(case_id, step=step, state=state, next_wake_at=wake)
+        log(case_id, "orchestrator", "next_step", {"step": step, "state": state, "wake_at": wake, "reason": reason})
+        return {"ok": True, "step": step, "state": state, "wake_at": wake}
+
+    # Contact-finder
+
+    def record_contact(case_id: int, email: str, role: str, name: str, source: str) -> dict:
+        """Save a contact. role: corresponding, coauthor or editor. source: 'paper' or 'journal'.
+        The address must appear word for word in that source, or it is rejected."""
+        case = db.get_case(case_id)
+        paper = _paper(ctx, case) if case else None
+        if not paper:
+            return {"error": "Paper not found. Check the DOI."}
+        if source == "journal":
+            editor = sandbox_data.EDITORS.get(paper["journal"]) if ctx.sandbox else None
+            source_text, source_url = (editor or ""), f"journal://{paper['journal']}"
+        else:
+            source_text, source_url = paper["text"], paper["source_url"]
+        if role not in {"corresponding", "coauthor", "editor"}:
+            return {"error": "role must be corresponding, coauthor or editor"}
+        if not email_in_source(email, source_text):
+            log(case_id, "contact_finder", "contact_rejected", {"email": email, "reason": "not found in source"})
+            return {"error": "This address does not appear in the source. Use only addresses written there."}
+        existing = [c for c in db.list_contacts(case_id) if c["email"] == email.lower()]
+        if existing:
+            return {"ok": True, "contact_id": existing[0]["id"], "note": "already saved"}
+        excerpt = next((line for line in source_text.splitlines() if email.lower() in line.lower()), email)
+        contact_id = db.add_contact(case_id, email, role, source_url, excerpt, name=name, verified=True)
+        log(case_id, "contact_finder", "contact_saved", {"email": email, "role": role, "evidence": excerpt, "source": source_url})
+        return {"ok": True, "contact_id": contact_id}
+
+    def journal_details(case_id: int) -> dict:
+        """The journal's editorial office address and data sharing policy, if known."""
+        case = db.get_case(case_id)
+        paper = _paper(ctx, case) if case else None
+        if not paper:
+            return {"error": "Paper not found. Check the DOI."}
+        if ctx.sandbox:
+            return {"journal": paper["journal"], "editor_email": sandbox_data.EDITORS.get(paper["journal"]),
+                    "data_policy": sandbox_data.DATA_POLICIES.get(paper["journal"])}
+        return {"journal": paper.get("journal"), "editor_email": None, "data_policy": None}
+
+    # Correspondence
+
+    def send_email(case_id: int, contact_email: str, kind: str, subject: str, body: str) -> dict:
+        """Send one email. kind: request, reminder, coauthor, editor or reply.
+        The first email of a review waits for the researcher's approval."""
+        researcher = db.get_researcher_for_case(case_id)
+        contact = next((c for c in db.list_contacts(case_id) if c["email"] == contact_email.lower()), None)
+        problems = check_email(db, case_id, researcher, contact, kind, body)
+        if problems:
+            log(case_id, "correspondence", "email_blocked", {"to": contact_email, "kind": kind, "problems": problems})
+            return {"error": "Email not sent", "problems": problems}
+
+        review_key = f"review_{researcher['review_id']}_approved"
+        if db.get_setting(review_key) != "yes":
+            message_id = db.add_message(case_id, "out", body, status="awaiting_approval", subject=subject,
+                                        contact_id=contact["id"], kind=kind)
+            db.set_setting(f"pending_to_{message_id}", contact_email.lower())
+            log(case_id, "correspondence", "awaiting_approval", {"message_id": message_id, "to": contact_email})
+            return {"ok": True, "status": "awaiting_approval", "message_id": message_id}
+
+        try:
+            message_id = ctx.mail.send(case_id, contact_email, subject, body, kind=kind)
+        except RuntimeError as error:
+            message_id = db.add_message(case_id, "out", body, status="awaiting_approval", subject=subject,
+                                        contact_id=contact["id"], kind=kind)
+            db.set_setting(f"pending_to_{message_id}", contact_email.lower())
+            log(case_id, "correspondence", "awaiting_approval", {"message_id": message_id, "to": contact_email,
+                                                                  "note": str(error)})
+            return {"ok": True, "status": "awaiting_approval", "message_id": message_id, "note": str(error)}
+        log(case_id, "correspondence", "email_sent", {"message_id": message_id, "to": contact_email, "kind": kind})
+        return {"ok": True, "status": "sent", "message_id": message_id}
+
+    def label_reply(case_id: int, message_id: int, label: str, confidence: float, summary: str) -> dict:
+        """Label an incoming reply. label: data_sent, partial_data, refused, bounce, dua_required,
+        protocol_required, out_of_office, ask_other_author, editor_reply, other. confidence 0 to 1."""
+        message = db.get_message(message_id)
+        if not message or message["case_id"] != case_id or message["direction"] != "in":
+            return {"error": "No such incoming message for this case"}
+        if label not in REPLY_LABELS:
+            return {"error": f"label must be one of {sorted(REPLY_LABELS)}"}
+        needs_human = confidence < 0.7 or label in {"dua_required", "protocol_required"}
+        db.update_message(message_id, label=label, status="labelled")
+        log(case_id, "correspondence", "reply_labelled",
+            {"message_id": message_id, "label": label, "confidence": confidence, "summary": summary,
+             "sent_to_researcher": needs_human})
+        return {"ok": True, "sent_to_researcher": needs_human}
+
+    # Data-checker
+
+    def inspect_file(case_id: int, file_id: int) -> dict:
+        """Read-only look at a received file: checksum check, columns, row count, empty cells."""
+        record = db.get_file(file_id)
+        if not record or record["case_id"] != case_id:
+            return {"error": "No such file for this case"}
+        intact = verify_checksum(record["path"], record["sha256"])
+        try:
+            summary = describe_table(record["path"])
+        except Exception as error:
+            summary = {"error": f"Could not read as a table: {error}"}
+        return {"filename": record["filename"], "checksum_ok": intact, "sha256": record["sha256"]} | summary
+
+    def report_data_check(case_id: int, file_id: int, complete: bool, gaps: str) -> dict:
+        """Record what the received data covers compared with the paper. Data itself is never changed."""
+        log(case_id, "data_checker", "data_checked", {"file_id": file_id, "complete": complete, "gaps": gaps})
+        return {"ok": True}
+
+    return {
+        "orchestrator": [read_case, read_paper, record_decision, set_next_step],
+        "contact_finder": [read_case, read_paper, record_contact, journal_details],
+        "correspondence": [read_case, read_paper, send_email, label_reply],
+        "data_checker": [read_case, read_paper, inspect_file, report_data_check],
+    }
+
+
+def check_email(db, case_id, researcher, contact, kind, body):
+    problems = []
+    if contact is None:
+        problems.append("Recipient is not a saved, verified contact")
+    if kind not in {"request", "reminder", "coauthor", "editor", "reply"}:
+        problems.append("Unknown email kind")
+    if re.search(r"https?://|www\.", body, re.IGNORECASE):
+        problems.append("Links are not allowed")
+    for label, value in (("review title", researcher["review_title"]), ("ORCID", researcher["orcid"]),
+                         ("institution", researcher["institution"]), ("PROSPERO ID", researcher["prospero_id"])):
+        if value and value.lower() not in body.lower():
+            problems.append(f"Missing {label}: {value}")
+    if "anonymi" not in body.lower():
+        problems.append("Must ask for anonymised data only")
+    if "no further" not in body.lower() and "opt out" not in body.lower() and "not contact you again" not in body.lower():
+        problems.append("Missing a line telling the author how to stop further emails")
+
+    sent = [m for m in db.list_messages(case_id) if m["direction"] == "out"]
+    if kind == "request" and any(m["kind"] == "request" for m in sent):
+        problems.append("A request was already sent for this case")
+    if kind == "reminder":
+        if any(m["kind"] == "reminder" for m in sent):
+            problems.append("Only one reminder is allowed")
+        requests = [m for m in sent if m["kind"] == "request" and m["status"] == "sent"]
+        if not requests:
+            problems.append("No request has been sent yet")
+        elif db.now().isoformat() < (_parse(requests[0]["created_at"]) + timedelta(hours=REMINDER_AFTER_HOURS)).isoformat():
+            problems.append("A reminder can only go 14 days after the request")
+    if kind == "editor" and any(m["kind"] == "editor" for m in sent):
+        problems.append("The editor is contacted only once")
+    if kind == "editor" and contact and contact["role"] != "editor":
+        problems.append("Editor emails go only to the journal's editorial address")
+
+    since = (db.now() - timedelta(days=1)).isoformat(timespec="seconds")
+    if db.count_sent_since(since) >= DAILY_EMAIL_LIMIT:
+        problems.append("Daily email limit reached")
+    return problems
+
+
+def _parse(stamp):
+    from datetime import datetime
+    return datetime.fromisoformat(stamp)
+
+
+def approve_review(db, mail, researcher_id, review_id):
+    """Researcher approves the first email; every waiting email of that review is sent."""
+    db.set_setting(f"review_{review_id}_approved", "yes")
+    sent = []
+    with db.connect() as conn:
+        rows = conn.execute(
+            "SELECT m.* FROM messages m JOIN cases c ON c.id = m.case_id JOIN reviews r ON r.id = c.review_id "
+            "WHERE m.status = 'awaiting_approval' AND r.researcher_id = ? AND r.id = ?",
+            (researcher_id, review_id),
+        ).fetchall()
+    for row in rows:
+        to = db.get_setting(f"pending_to_{row['id']}")
+        mail.send(row["case_id"], to, row["subject"], row["body"], kind=row["kind"], message_id=row["id"])
+        db.log_event("researcher", "approved_email", {"message_id": row["id"], "to": to}, case_id=row["case_id"])
+        sent.append(row["id"])
+    return sent

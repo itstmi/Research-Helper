@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Helper: agents at work</title>
+<link rel="icon" href="/shared/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="/shared/style.css">
+<script type="module" src="/shared/credit.js"></script>
+<link rel="stylesheet" href="/agent.css">
+<script type="module" src="/agent.js"></script>
+</head>
+<body>
+<div class="app">
+  <header class="bar">
+    <a class="logo" href="https://rh.faahtech.pk">Research <i>Helper</i></a>
+    <div class="row"><span class="pill sandbox-pill" id="mode" hidden>Sandbox</span><span class="status" id="status">Connecting…</span></div>
+  </header>
+  <section class="page-head">
+    <div>
+      <h1>Agents at work</h1>
+      <p id="review">Every decision the agents make, with the reason and the evidence behind it.</p>
+    </div>
+  </section>
+  <section class="lamps" id="lamps" aria-label="Agents"></section>
+  <div id="controls"></div>
+  <nav class="filters" id="filters" aria-label="Filter by agent"></nav>
+  <main class="feed log" id="log" aria-live="polite"></main>
+  <footer class="credit" id="credit" aria-label="Credits"></footer>
+</div>
+</body>
+</html>

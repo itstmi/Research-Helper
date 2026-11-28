@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research Helper</title>
+<meta name="description" content="Research Helper asks study authors for 'available upon request' data, follows up and keeps the record for your PRISMA report.">
+<link rel="icon" href="/shared/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
+<link rel="stylesheet" href="/shared/style.css">
+<script type="module" src="/shared/credit.js"></script>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" defer></script>
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div class="mode-banner" id="mode-banner" hidden>
+  <p><strong>Sandbox.</strong> Made-up papers and authors, a clock you control, and nothing ever leaves this page.</p>
+  <button type="button" class="quiet" id="mode-exit">Exit sandbox</button>
+</div>
+<div class="app">
+  <header class="bar">
+    <a class="logo" href="#/dashboard">Research <i>Helper</i></a>
+    <nav aria-label="Main" id="nav" hidden>
+      <a href="#/dashboard" data-page="dashboard">Dashboard</a>
+      <a href="#/papers" data-page="papers">Papers</a>
+      <a href="#/emails" data-page="emails">Emails</a>
+      <a href="#/report" data-page="report">Report</a>
+      <a href="#/account" data-page="account">Account</a>
+      <button type="button" class="mode-toggle" id="mode-toggle">Sandbox</button>
+    </nav>
+  </header>
+  <main id="view"></main>
+  <footer class="credit" id="credit" aria-label="Credits"></footer>
+</div>
+<template id="art">
+<svg class="art-svg intro" viewBox="0 0 600 390" fill="none" role="img" aria-label="A student reads late at a desk under a lamp while small agents carry data requests out of the window">
+            <defs>
+              <linearGradient id="skyGrad" x1="145" y1="24" x2="145" y2="196" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#070e1d" />
+                <stop offset="55%" stop-color="#0d1a33" />
+                <stop offset="100%" stop-color="#15284a" />
+              </linearGradient>
+              <radialGradient id="moonGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(202 68) scale(46)">
+                <stop offset="0%" stop-color="#f5c542" stop-opacity="0.28" />
+                <stop offset="60%" stop-color="#f5c542" stop-opacity="0.06" />
+                <stop offset="100%" stop-color="#f5c542" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="lampConeGrad" x1="158" y1="152" x2="212" y2="294" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#f5c542" stop-opacity="0.34" />
+                <stop offset="45%" stop-color="#f5c542" stop-opacity="0.14" />
+                <stop offset="100%" stop-color="#f5c542" stop-opacity="0.01" />
+              </linearGradient>
+              <radialGradient id="deskWarmPool" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(226 292) scale(138 22)">
+                <stop offset="0%" stop-color="#f5c542" stop-opacity="0.28" />
+                <stop offset="55%" stop-color="#f5c542" stop-opacity="0.08" />
+                <stop offset="100%" stop-color="#f5c542" stop-opacity="0" />
+              </radialGradient>
+              <linearGradient id="laptopGlowGrad" x1="322" y1="246" x2="438" y2="188" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.3" />
+                <stop offset="52%" stop-color="#38bdf8" stop-opacity="0.09" />
+                <stop offset="100%" stop-color="#38bdf8" stop-opacity="0" />
+              </linearGradient>
+              <linearGradient id="deskTopGrad" x1="36" y1="292" x2="564" y2="306" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#1b263b" />
+                <stop offset="38%" stop-color="#2a2d3e" />
+                <stop offset="72%" stop-color="#1e2940" />
+                <stop offset="100%" stop-color="#131e33" />
+              </linearGradient>
+              <linearGradient id="deskFrontGrad" x1="36" y1="300" x2="564" y2="314" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#111a2d" />
+                <stop offset="45%" stop-color="#1b2438" />
+                <stop offset="100%" stop-color="#0d1526" />
+              </linearGradient>
+              <linearGradient id="laptopMetal" x1="304" y1="214" x2="340" y2="290" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#475569" />
+                <stop offset="55%" stop-color="#334155" />
+                <stop offset="100%" stop-color="#1e293b" />
+              </linearGradient>
+              <linearGradient id="sweaterGrad" x1="402" y1="210" x2="486" y2="292" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#2a3d61" />
+                <stop offset="55%" stop-color="#1d2b47" />
+                <stop offset="100%" stop-color="#131f36" />
+              </linearGradient>
+              <linearGradient id="skinGrad" x1="406" y1="158" x2="444" y2="196" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#e5b899" />
+                <stop offset="65%" stop-color="#cf9b7c" />
+                <stop offset="100%" stop-color="#a8765b" />
+              </linearGradient>
+              <linearGradient id="pageWarmGrad" x1="210" y1="264" x2="302" y2="288" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fef3c7" />
+                <stop offset="55%" stop-color="#f6e3b4" />
+                <stop offset="100%" stop-color="#dec797" />
+              </linearGradient>
+              <linearGradient id="pageFlipGrad" x1="256" y1="262" x2="304" y2="284" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#fffbeb" />
+                <stop offset="65%" stop-color="#fde68a" />
+                <stop offset="100%" stop-color="#d6be8a" />
+              </linearGradient>
+              <linearGradient id="chairGrad" x1="462" y1="170" x2="518" y2="300" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#1d2c48" />
+                <stop offset="100%" stop-color="#0f1a2e" />
+              </linearGradient>
+              <radialGradient id="floorShadow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(300 374) scale(250 14)">
+                <stop offset="0%" stop-color="#040914" stop-opacity="0.72" />
+                <stop offset="100%" stop-color="#040914" stop-opacity="0" />
+              </radialGradient>
+              <clipPath id="windowClip">
+                <rect x="64" y="34" width="176" height="156" rx="7" />
+              </clipPath>
+            </defs>
+            <g aria-hidden="true">
+              <rect x="58" y="28" width="188" height="168" rx="11" fill="#070e1c" fill-opacity="0.65" />
+              <rect x="60" y="30" width="184" height="164" rx="9" fill="#13223c" stroke="rgba(255,255,255,0.09)" stroke-width="1.2" />
+              <g clip-path="url(#windowClip)">
+                <rect x="64" y="34" width="176" height="156" fill="url(#skyGrad)" />
+                <path d="M64 166 Q110 150 154 164 T240 158 L240 190 L64 190 Z" fill="#0c172c" />
+                <path d="M64 176 Q128 164 188 175 T240 172 L240 190 L64 190 Z" fill="#081122" />
+                <circle cx="202" cy="68" r="44" fill="url(#moonGlow)" />
+                <path
+                  d="M206 54 A14 14 0 1 0 215 79 A11.5 11.5 0 1 1 206 54 Z"
+                  fill="#f8dc81"
+                />
+                <circle class="anim-star" cx="92" cy="62" r="1.4" fill="#f8fafc" />
+                <circle class="anim-star s2" cx="128" cy="48" r="1.1" fill="#fde68a" />
+                <circle class="anim-star s3" cx="156" cy="84" r="1.3" fill="#bae6fd" />
+                <circle class="anim-star s4" cx="104" cy="108" r="1" fill="#f8fafc" />
+                <circle class="anim-star s2" cx="182" cy="112" r="1.2" fill="#f8fafc" />
+                <circle class="anim-star s3" cx="220" cy="104" r="1" fill="#fde68a" />
+                <circle class="anim-star" cx="84" cy="134" r="0.9" fill="#bae6fd" />
+              </g>
+              <line x1="152" y1="34" x2="152" y2="190" stroke="#13223c" stroke-width="3" />
+              <line x1="64" y1="126" x2="240" y2="126" stroke="#13223c" stroke-width="3" />
+              <rect x="54" y="191" width="196" height="6" rx="3" fill="#182947" stroke="rgba(255,255,255,0.08)" stroke-width="0.8" />
+            </g>
+            <g aria-hidden="true">
+              <rect x="356" y="64" width="13" height="40" rx="2" fill="#1f3459" stroke="rgba(255,255,255,0.07)" stroke-width="0.7" />
+              <rect x="358" y="72" width="9" height="2" rx="1" fill="#f5c542" fill-opacity="0.65" />
+              <rect x="371" y="70" width="11" height="34" rx="2" fill="#2c3e5e" stroke="rgba(255,255,255,0.07)" stroke-width="0.7" />
+              <rect x="384" y="59" width="15" height="45" rx="2" fill="#3a2f4d" stroke="rgba(255,255,255,0.07)" stroke-width="0.7" />
+              <rect x="387" y="68" width="9" height="2" rx="1" fill="#94a3b8" fill-opacity="0.45" />
+              <rect x="401" y="68" width="12" height="36" rx="2" fill="#1a3b47" stroke="rgba(255,255,255,0.07)" stroke-width="0.7" />
+              <g transform="rotate(-11 426 104)">
+                <rect x="418" y="67" width="12" height="37" rx="2" fill="#263859" stroke="rgba(255,255,255,0.08)" stroke-width="0.7" />
+                <rect x="421" y="75" width="6" height="2" rx="1" fill="#f5c542" fill-opacity="0.55" />
+              </g>
+              <g class="anim-plant">
+                <path d="M494 84 C490 70 482 62 476 58" stroke="#2d6a5c" stroke-width="1.8" stroke-linecap="round" />
+                <ellipse cx="477" cy="60" rx="5.5" ry="2.8" transform="rotate(-24 477 60)" fill="#357d6c" />
+                <ellipse cx="487" cy="71" rx="5" ry="2.5" transform="rotate(-35 487 71)" fill="#2a6457" />
+                <path d="M498 84 C504 68 514 60 520 56" stroke="#2d6a5c" stroke-width="1.8" stroke-linecap="round" />
+                <ellipse cx="518" cy="58" rx="5.5" ry="2.8" transform="rotate(24 518 58)" fill="#357d6c" />
+                <ellipse cx="507" cy="70" rx="5" ry="2.5" transform="rotate(30 507 70)" fill="#2a6457" />
+                <path d="M505 90 C518 96 522 114 518 134 C515 144 522 152 520 160" stroke="#2a6457" stroke-width="1.6" stroke-linecap="round" fill="none" />
+                <ellipse cx="520" cy="116" rx="4.5" ry="2.3" transform="rotate(35 520 116)" fill="#357d6c" />
+                <ellipse cx="514" cy="132" rx="4.2" ry="2.2" transform="rotate(-25 514 132)" fill="#2d6a5c" />
+                <ellipse cx="522" cy="148" rx="4" ry="2" transform="rotate(28 522 148)" fill="#357d6c" />
+              </g>
+              <path d="M484 84 H510 L506 104 H488 Z" fill="#253654" stroke="rgba(255,255,255,0.1)" stroke-width="0.8" />
+              <rect x="482" y="81" width="30" height="4" rx="2" fill="#32466b" />
+              <rect x="342" y="104" width="190" height="7" rx="3.5" fill="#1a2945" stroke="rgba(255,255,255,0.09)" stroke-width="0.9" />
+              <rect x="348" y="111" width="178" height="6" rx="3" fill="#060c18" fill-opacity="0.45" />
+            </g>
+            <path id="route" d="M318 220 C 290 196, 252 160, 200 136 S 140 96, 122 70 S 84 34, 30 12" fill="none" />
+            <g class="network" aria-hidden="true">
+              <use href="#route" stroke="#f5c542" stroke-opacity=".35" stroke-width="1.6" stroke-dasharray="3 5" />
+              <g class="orb o1"><circle cx="200" cy="136" r="11" fill="#1a2c50" stroke="#f5c542" stroke-opacity=".6" /><text x="200" y="137" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#e9e4d8">🧭</text></g>
+              <g class="orb o2"><circle cx="156" cy="108" r="11" fill="#1a2c50" stroke="#f5c542" stroke-opacity=".6" /><text x="156" y="109" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#e9e4d8">🔎</text></g>
+              <g class="orb o3"><circle cx="122" cy="70" r="11" fill="#1a2c50" stroke="#f5c542" stroke-opacity=".6" /><text x="122" y="71" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#e9e4d8">✉️</text></g>
+              <g class="orb o4"><circle cx="86" cy="40" r="11" fill="#1a2c50" stroke="#f5c542" stroke-opacity=".6" /><text x="86" y="41" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#e9e4d8">🧪</text></g>
+              <g class="packets">
+                <rect x="-4" y="-2.5" width="8" height="5" rx="1.5" fill="#f5c542" opacity="0"><set attributeName="opacity" to="1" begin="2.4s" /><animateMotion dur="3.6s" begin="2.4s" repeatCount="indefinite"><mpath href="#route" /></animateMotion></rect>
+                <rect x="-4" y="-2.5" width="8" height="5" rx="1.5" fill="#8fc1a9" opacity="0"><set attributeName="opacity" to="1" begin="3.6s" /><animateMotion dur="3.6s" begin="3.6s" repeatCount="indefinite"><mpath href="#route" /></animateMotion></rect>
+                <rect x="-4" y="-2.5" width="8" height="5" rx="1.5" fill="#e9e4d8" opacity="0"><set attributeName="opacity" to="1" begin="4.8s" /><animateMotion dur="3.6s" begin="4.8s" repeatCount="indefinite"><mpath href="#route" /></animateMotion></rect>
+              </g>
+            </g>
+            <g class="note" transform="rotate(-4 300 64)" aria-hidden="true">
+              <rect x="258" y="32" width="80" height="66" rx="2" fill="#f6e58d" />
+              <rect x="258" y="32" width="80" height="8" fill="#000" fill-opacity=".06" />
+              <circle cx="298" cy="37" r="3.2" fill="#c5432f" />
+              <text x="265" y="54" font-family="Literata, Georgia, serif" font-size="10" fill="#14213d">Data available</text>
+              <text x="265" y="70" font-family="Literata, Georgia, serif" font-size="10" fill="#14213d">upon request</text>
+              <line x1="293" y1="66.5" x2="327" y2="66.5" stroke="#c0392b" stroke-width="1.8" />
+              <text x="296" y="89" font-family="Literata, Georgia, serif" font-size="13" font-weight="600" fill="#9a5b00">click</text>
+            </g>
+            <polygon
+              class="anim-lamp-cone"
+              points="154,154 180,147 328,292 86,292"
+              fill="url(#lampConeGrad)"
+            />
+            <polygon
+              class="anim-screen-glow"
+              points="318,220 330,286 456,286 446,152"
+              fill="url(#laptopGlowGrad)"
+            />
+            <g aria-hidden="true">
+              <rect x="454" y="308" width="10" height="54" rx="3" fill="#131f36" />
+              <path d="M418 366 L459 356 L500 366" stroke="#1b2b47" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" />
+              <circle cx="418" cy="370" r="4" fill="#0d1729" stroke="#2c3e5e" stroke-width="1.2" />
+              <circle cx="459" cy="370" r="4" fill="#0d1729" stroke="#2c3e5e" stroke-width="1.2" />
+              <circle cx="500" cy="370" r="4" fill="#0d1729" stroke="#2c3e5e" stroke-width="1.2" />
+            </g>
+            <g aria-hidden="true">
+              <path d="M446 292 C 430 296, 414 300, 402 304 L 398 362 L 410 362 L 414 312 C 426 310, 440 306, 452 302 Z" fill="#22314f" />
+              <path d="M458 294 C 446 300, 432 306, 422 310 L 420 364 L 432 364 L 434 318 C 444 314, 456 310, 464 304 Z" fill="#1b2943" />
+              <path d="M396 360 L 412 360 L 412 368 L 384 368 C 384 364, 390 361, 396 360 Z" fill="#0e1626" />
+              <path d="M418 362 L 434 362 L 434 370 L 406 370 C 406 366, 412 363, 418 362 Z" fill="#0b1220" />
+            </g>
+            <g aria-hidden="true">
+              <path
+                d="M474 172 C494 176 504 202 500 242 C498 268 492 288 482 296 L464 296 C474 274 476 238 470 198 Z"
+                fill="url(#chairGrad)"
+                stroke="rgba(255,255,255,0.08)"
+                stroke-width="1.1"
+              />
+              <path d="M482 238 C490 240 494 252 490 264" stroke="rgba(255,255,255,0.08)" stroke-width="2" stroke-linecap="round" />
+              <rect x="466" y="150" width="24" height="14" rx="6" transform="rotate(14 478 157)" fill="#182742" stroke="rgba(255,255,255,0.09)" stroke-width="1" />
+            </g>
+            <g aria-hidden="true">
+              <path
+                d="M430 202 C454 202 476 220 480 256 L482 292 L398 292 C398 260 406 218 430 202 Z"
+                fill="url(#sweaterGrad)"
+                stroke="rgba(255,255,255,0.07)"
+                stroke-width="1"
+              />
+              <path d="M412 214 C404 234 402 260 404 286" stroke="#38bdf8" stroke-opacity="0.22" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M428 205 C436 214 446 214 454 208" stroke="#33486e" stroke-width="3" stroke-linecap="round" />
+              <g class="anim-head">
+                <path d="M427 188 L439 188 L442 208 L424 206 Z" fill="#b88467" />
+                <path
+                  d="M414 166 C414 150 428 142 442 146 C453 149 458 162 455 175 C452 188 442 196 428 195 C418 194 413 185 413 176 L410 173 L414 166 Z"
+                  fill="url(#skinGrad)"
+                />
+                <path d="M413 171 L410 175 L414 176" stroke="#9e6d53" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                <path
+                  d="M412 164 C410 152 419 139 436 138 C452 137 463 149 462 165 C461 174 456 181 450 183 C452 174 450 165 444 161 C439 158 430 160 422 158 C417 157 414 160 412 164 Z"
+                  fill="#171c2b"
+                />
+                <path d="M420 146 C430 142 444 143 452 150" stroke="#334155" stroke-width="1.3" stroke-linecap="round" fill="none" />
+                <circle cx="446" cy="174" r="4" fill="#c79375" />
+                <rect x="411" y="167" width="13" height="8" rx="3" fill="rgba(56, 189, 248, 0.14)" stroke="#cbd5e1" stroke-width="1.2" />
+                <line x1="424" y1="170" x2="444" y2="172" stroke="#cbd5e1" stroke-width="1.1" />
+                <line x1="414" y1="169" x2="418" y2="173" stroke="#bae6fd" stroke-width="1.1" stroke-linecap="round" stroke-opacity="0.85" />
+              </g>
+              <g class="anim-hand">
+                <path
+                  d="M448 242 C436 264 416 276 392 282 L390 291 L434 291 C448 286 460 272 464 252 Z"
+                  fill="#233454"
+                  stroke="rgba(255,255,255,0.06)"
+                  stroke-width="0.9"
+                />
+                <path d="M393 283 C385 283 379 286 377 290 L394 291 Z" fill="#d4a183" />
+              </g>
+              <rect x="444" y="274" width="44" height="7" rx="3.5" fill="#182742" stroke="rgba(255,255,255,0.08)" stroke-width="0.9" />
+            </g>
+            <ellipse cx="300" cy="374" rx="248" ry="12" fill="url(#floorShadow)" />
+            <g aria-hidden="true">
+              <rect x="94" y="306" width="7" height="58" rx="2" fill="#1d2b47" />
+              <rect x="499" y="306" width="7" height="58" rx="2" fill="#1d2b47" />
+              <rect x="94" y="338" width="412" height="5" rx="2" fill="#1a2742" />
+              <rect x="58" y="306" width="10" height="68" rx="3" fill="#2b3d61" />
+              <rect x="532" y="306" width="10" height="68" rx="3" fill="#2b3d61" />
+              <rect x="59" y="308" width="2" height="62" rx="1" fill="#ffffff" fill-opacity="0.10" />
+              <rect x="533" y="308" width="2" height="62" rx="1" fill="#ffffff" fill-opacity="0.10" />
+              <rect x="54" y="371" width="18" height="4" rx="2" fill="#22324f" />
+              <rect x="528" y="371" width="18" height="4" rx="2" fill="#22324f" />
+            </g>
+            <rect x="34" y="292" width="532" height="9" rx="3" fill="url(#deskTopGrad)" />
+            <rect x="34" y="299" width="532" height="10" rx="2.5" fill="url(#deskFrontGrad)" />
+            <ellipse cx="224" cy="295" rx="134" ry="5" fill="url(#deskWarmPool)" />
+            <line x1="38" y1="292.5" x2="562" y2="292.5" stroke="rgba(255,255,255,0.12)" stroke-width="1" />
+            <g aria-hidden="true">
+              <path d="M56 292 C56 286 64 283 80 283 C96 283 104 286 104 292 Z" fill="#18243a" stroke="rgba(255,255,255,0.12)" stroke-width="0.9" />
+              <line x1="80" y1="283" x2="72" y2="196" stroke="#1f2d47" stroke-width="4.5" stroke-linecap="round" />
+              <line x1="80" y1="283" x2="72" y2="196" stroke="rgba(255,255,255,0.1)" stroke-width="1" stroke-linecap="round" />
+              <circle cx="72" cy="196" r="5" fill="#121c30" stroke="#f5c542" stroke-opacity="0.55" stroke-width="1.2" />
+              <line x1="72" y1="196" x2="152" y2="138" stroke="#1f2d47" stroke-width="4" stroke-linecap="round" />
+              <g transform="rotate(24 162 146)">
+                <path d="M148 136 L176 136 L184 152 L140 152 Z" fill="#1c2a42" stroke="rgba(255,255,255,0.14)" stroke-width="1" />
+                <ellipse cx="162" cy="152" rx="20" ry="3.5" fill="#fde68a" />
+              </g>
+            </g>
+            <g aria-hidden="true">
+              <rect x="112" y="279" width="76" height="13" rx="2" fill="#1b3054" stroke="rgba(255,255,255,0.08)" stroke-width="0.8" />
+              <rect x="116" y="281.5" width="66" height="8" rx="1" fill="#e5d8b8" fill-opacity="0.72" />
+              <path d="M132 287 L132 297 L135 294 L138 297 L138 287 Z" fill="#f5c542" />
+              <rect x="118" y="267" width="68" height="12" rx="2" fill="#1d4452" stroke="rgba(255,255,255,0.08)" stroke-width="0.8" />
+              <rect x="122" y="269.5" width="58" height="7" rx="1" fill="#efe4ca" fill-opacity="0.78" />
+              <path d="M162 275 L162 286 L164.5 283.5 L167 286 L167 275 Z" fill="#e07a5f" />
+              <rect x="124" y="257" width="60" height="10" rx="2" fill="#3e2d4d" stroke="rgba(255,255,255,0.09)" stroke-width="0.8" />
+              <rect x="128" y="260" width="22" height="2.2" rx="1" fill="#f5c542" fill-opacity="0.6" />
+            </g>
+            <g aria-hidden="true">
+              <path d="M202 288 Q229 283 256 290 Q283 283 310 288 L308 292 L204 292 Z" fill="#1a2945" stroke="rgba(255,255,255,0.12)" stroke-width="0.8" />
+              <path d="M206 286 C220 276 242 277 256 287 L256 290 C240 283 220 283 206 289 Z" fill="#d8c398" />
+              <path d="M208 282 C222 272 242 273 256 285 L256 288 C242 278 222 278 208 286 Z" fill="url(#pageWarmGrad)" />
+              <path d="M306 286 C292 276 270 277 256 287 L256 290 C272 283 292 283 306 289 Z" fill="#cdb688" />
+              <path d="M304 282 C290 272 270 273 256 285 L256 288 C270 278 290 278 304 286 Z" fill="url(#pageWarmGrad)" />
+              <path d="M218 280 Q232 276 246 281" stroke="#8c7a5b" stroke-width="0.9" stroke-opacity="0.55" fill="none" />
+              <path d="M266 281 Q280 276 294 280" stroke="#8c7a5b" stroke-width="0.9" stroke-opacity="0.55" fill="none" />
+              <ellipse class="anim-page-shadow" cx="256" cy="285" rx="24" ry="3" fill="#0f172a" fill-opacity="0.28" />
+              <path
+                class="anim-page"
+                d="M256 285 C268 270 288 267 302 279 C288 273 270 275 256 286 Z"
+                fill="url(#pageFlipGrad)"
+                stroke="#fffbeb"
+                stroke-opacity="0.5"
+                stroke-width="0.6"
+              />
+              <path
+                class="anim-page p2"
+                d="M256 285 C268 269 289 266 303 278 C289 272 270 275 256 286 Z"
+                fill="url(#pageFlipGrad)"
+                stroke="#fffbeb"
+                stroke-opacity="0.45"
+                stroke-width="0.6"
+              />
+              <path
+                class="anim-page p3"
+                d="M256 285 C268 270 288 268 301 280 C288 273 270 275 256 286 Z"
+                fill="url(#pageFlipGrad)"
+                stroke="#fffbeb"
+                stroke-opacity="0.45"
+                stroke-width="0.6"
+              />
+            </g>
+            <g aria-hidden="true">
+              <path d="M328 287 H418 C421 287 422 292 418 292 H326 C324 292 325 287 328 287 Z" fill="#475569" stroke="rgba(255,255,255,0.16)" stroke-width="0.7" />
+              <path d="M328 288 L306 218 C305 215 308 213 311 213 L315 213 L336 288 Z" fill="url(#laptopMetal)" stroke="rgba(255,255,255,0.15)" stroke-width="0.8" />
+              <line x1="316" y1="216" x2="335" y2="284" stroke="#7dd3fc" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.85" />
+            </g>
+            <g aria-hidden="true">
+              <path
+                class="anim-steam"
+                d="M521 258 C518 250 524 244 521 236"
+                stroke="#cbd5e1"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                fill="none"
+              />
+              <path
+                class="anim-steam st2"
+                d="M528 256 C531 248 525 241 529 233"
+                stroke="#e2e8f0"
+                stroke-width="1.4"
+                stroke-linecap="round"
+                fill="none"
+              />
+              <path
+                class="anim-steam st3"
+                d="M535 258 C533 251 538 245 535 238"
+                stroke="#94a3b8"
+                stroke-width="1.2"
+                stroke-linecap="round"
+                fill="none"
+              />
+              <path
+                d="M541 268 C549 268 549 283 541 283"
+                stroke="#cbd5e1"
+                stroke-opacity="0.7"
+                stroke-width="3"
+                stroke-linecap="round"
+                fill="none"
+              />
+              <rect x="513" y="263" width="28" height="29" rx="4" fill="#1e2d4a" stroke="rgba(255,255,255,0.15)" stroke-width="0.9" />
+              <rect x="513" y="263" width="28" height="5" rx="2" fill="#f5c542" fill-opacity="0.72" />
+              <line x1="518" y1="270" x2="518" y2="288" stroke="rgba(255,255,255,0.14)" stroke-width="1.6" stroke-linecap="round" />
+            </g>
+          </svg>
+</template>
+</body>
+</html>
