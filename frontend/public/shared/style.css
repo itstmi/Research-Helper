@@ -415,3 +415,17 @@ dialog.sheet .muted { margin: 0 0 16px; font-size: 14px; }
   .prow > .pbox:first-child::after { display: none; }
   .pbranch { grid-template-columns: 1fr; border-top: 0; margin-top: 0; padding-top: 0; }
 }
+
+/* About this page */
+.guide { padding: 0; }
+.guide summary { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 14px 18px; cursor: pointer; list-style: none; font-family: var(--serif); font-size: 17px; color: var(--paper); }
+.guide summary::-webkit-details-marker { display: none; }
+.guide summary:focus-visible { outline: 2px solid var(--lamp); outline-offset: -2px; border-radius: 14px; }
+.guide .chev { width: 9px; height: 9px; border-right: 2px solid var(--lamp); border-bottom: 2px solid var(--lamp); transform: rotate(45deg); transition: transform .2s ease; margin-top: -4px; }
+.guide[open] .chev { transform: rotate(-135deg); margin-top: 4px; }
+.guide-body { max-height: 280px; overflow: auto; padding: 0 18px 16px; border-top: 1px solid var(--line); scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.guide-lead { color: var(--paper); font-size: 14.5px; margin: 14px 0 10px; }
+.guide dl { margin: 0; display: grid; gap: 10px; }
+.guide dt { color: var(--lamp); font-weight: 700; font-size: 13.5px; }
+.guide dd { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
+.dash-side > .guide { margin-bottom: 18px; }

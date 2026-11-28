@@ -45,8 +45,9 @@ function emptyState(title, text, action) {
 }
 
 // Wide screens put live information for the page in a column on the right.
-function withSide(main, side) {
-  return el("div", { class: "with-side" }, el("div", { class: "main-col" }, main), el("aside", { class: "side-col", "aria-label": "Live information" }, side));
+function withSide(main, side, page) {
+  return el("div", { class: "with-side" }, el("div", { class: "main-col" }, main),
+    el("aside", { class: "side-col", "aria-label": "About this page and live information" }, guideCard(page), side));
 }
 
 function sidePanel(title, ...body) {
@@ -55,6 +56,71 @@ function sidePanel(title, ...body) {
 
 function stat(n, label) {
   return el("div", { class: "side-stat" }, el("strong", {}, n), el("span", {}, label));
+}
+
+// "About this page": a closed card at the top of the right column. It opens in place and
+// scrolls inside itself, so the page never grows. Open or closed is remembered per page.
+const GUIDES = {
+  dashboard: {
+    lead: "Your review at a glance, and the way into everything else.",
+    parts: [
+      ["The four cards", "Each card counts papers in one situation, such as emails waiting for you or authors who have not replied. Click a card to open exactly those papers."],
+      ["The coloured bar", "One block per paper, coloured by where it stands. Hover a block to see the paper, click it to open."],
+      ["Recent", "The last ten things that happened in this review, newest first."],
+      ["Agents at work", "The latest decisions of the four agents. The live agent view shows every step as it happens."],
+      ["New review", "Starts a review. Add the DOIs of papers that say their data is available on request and the agents take it from there."],
+    ],
+  },
+  papers: {
+    lead: "Every paper in the review and how far its request has gone.",
+    parts: [
+      ["The steps", "Each request moves through the same steps. Request first, a reminder after 14 days, then a co-author, then the journal editor once, then closed."],
+      ["Filters", "Waiting means the author has not replied yet. Needs you means the author asked for something only you can give, such as a signed agreement."],
+      ["Next check", "The date the agents look at a paper again. Nothing happens to a paper before that date unless a reply arrives."],
+      ["Open a paper", "Shows every letter sent and received, who was contacted and where their email was found, the files that came in and each decision the agents made."],
+    ],
+  },
+  emails: {
+    lead: "Requests the agents wrote and are holding until you read them.",
+    parts: [
+      ["Why you approve", "The first email of a review goes out only after you read it. Once you approve, later emails of that review follow the same pattern without asking again."],
+      ["The checks", "Ticks next to each letter confirm it carries your name, ORCID, institution and PROSPERO ID, asks only for anonymised data, lets the author say no, and has no links."],
+      ["Sending", "Emails leave from your own Gmail. Connect it on the Account page. Until then they stay here as drafts."],
+    ],
+  },
+  report: {
+    lead: "The numbers you need for item 9 of PRISMA, counted from the record.",
+    parts: [
+      ["What PRISMA is", "PRISMA 2020 is the reporting guideline most journals ask systematic reviews to follow. It is a checklist of what a review must tell its readers."],
+      ["What item 9 asks", "Item 9 asks how data were collected from reports, including any process for obtaining or confirming data from study investigators. Asking authors for data is exactly that."],
+      ["Reading the flow", "Start at the top with every paper in the review. Going down, each box is a part of the one above it. Boxes on the right are the papers that stopped at that step, such as authors who never replied."],
+      ["The bottom row", "What the authors who replied did. Sent data, declined, asked for an agreement or protocol, or replied without deciding yet."],
+      ["The methods text", "A paragraph built from the same numbers, ready to paste into the Methods section of your paper. Read it before you use it."],
+    ],
+  },
+  account: {
+    lead: "Who the agents write as, and the mailbox they write from.",
+    parts: [
+      ["Your details", "Name, ORCID, institution and supervisor go into every request, so authors can check that a real researcher is asking."],
+      ["Mailbox", "Connect Gmail so approved emails go out from your own address. The agents read only the replies to their own requests. Disconnect at any time."],
+      ["Daily cap", "At most 40 emails go out in a day, so a university mailbox is not flagged for sending too much."],
+    ],
+  },
+};
+
+function guideCard(page) {
+  const guide = GUIDES[page];
+  if (!guide) return null;
+  const key = `rh_guide_${page}`;
+  let open = false;
+  try { open = localStorage.getItem(key) === "open"; } catch {}
+  const card = el("details", { class: "side-panel guide", open },
+    el("summary", {}, el("span", {}, "About this page"), el("span", { class: "chev", "aria-hidden": "true" })),
+    el("div", { class: "guide-body", tabindex: "0" },
+      el("p", { class: "guide-lead" }, guide.lead),
+      el("dl", {}, guide.parts.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)]))));
+  card.addEventListener("toggle", () => { try { localStorage.setItem(key, card.open ? "open" : "closed"); } catch {} });
+  return card;
 }
 
 async function activity() {
@@ -404,7 +470,7 @@ async function dashboardPage() {
                 el("a", { href: `#/papers/${e.case_id}` }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
             }))
           : el("p", { class: "muted" }, review ? "Nothing yet. The agents are reading the papers." : "Nothing yet.")),
-      el("section", {}, el("h2", {}, "Agents at work"),
+      el("section", { class: "dash-side" }, guideCard("dashboard"), el("h2", {}, "Agents at work"),
         feed.events.length
           ? el("div", { class: "feed" }, feed.events.slice(-4).reverse().map(feedLine))
           : el("p", { class: "muted" }, "The agents are idle until there are papers to work on."),
@@ -456,7 +522,7 @@ async function papersPage(query) {
             stepTracker(c.step, true),
             el("div", { class: "meta" }, pill(c.state), c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null)))))
       : emptyState("No papers here", review ? "Pick another filter to see the rest." : "Papers show up here once a review is started from the dashboard."),
-  ], side));
+  ], side, "papers"));
 }
 
 function letter(m) {
@@ -542,7 +608,7 @@ async function emailsPage() {
   if (!emails.length) {
     show(withSide([head("Emails", "Nothing waits for your approval."),
       emptyState("All clear", "When the agents draft the first request for this review, it appears here for you to read before anything is sent.",
-        el("a", { class: "more", href: "#/papers" }, "See every paper and its emails"))], side));
+        el("a", { class: "more", href: "#/papers" }, "See every paper and its emails"))], side, "emails"));
     return;
   }
   const result = el("div", { class: "approve-result", role: "status" });
@@ -564,7 +630,7 @@ async function emailsPage() {
       el("ul", { class: "checks", "aria-label": "Checks" }, checks(m.body).map(([label, ok]) =>
         el("li", { class: ok ? "ok" : "miss" }, el("span", { "aria-hidden": "true" }, ok ? "✓" : "✕"), ` ${label}`))))),
     el("div", { class: "row actions" }, approve, result),
-  ], side));
+  ], side, "emails"));
 }
 
 // PRISMA report
@@ -623,7 +689,7 @@ async function reportPage() {
         el("td", {}, el("a", { href: `#/papers/${s.case_id}` }, s.title || s.doi)),
         el("td", {}, s.emails_sent.map((m) => `${m.kind} ${m.date}`).join(", ") || "none"),
         el("td", {}, s.outcome))))),
-  ], side));
+  ], side, "report"));
 }
 
 // Account
@@ -692,7 +758,7 @@ async function accountPage(query = "") {
       location.hash = "#/login";
       route();
     } }, "Log out")),
-  ], side));
+  ], side, "account"));
 }
 
 // Mode and router
