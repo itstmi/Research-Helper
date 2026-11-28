@@ -63,12 +63,24 @@ class Workspace:
 
 gmail = Gmail(config.GOOGLE_CLIENT_ID, config.GOOGLE_CLIENT_SECRET, config.GMAIL_REDIRECT_URI, config.TOKEN_KEY)
 live_db = Database(config.DATABASE_PATH)
-sandbox_db = Database(config.SANDBOX_DATABASE_PATH)
 SPACES = {
     "live": Workspace("live", live_db, LiveMail(live_db, gmail, config.FILES_DIR), config.FILES_DIR, sandbox=False),
-    "sandbox": Workspace("sandbox", sandbox_db, SandboxMail(sandbox_db, config.SANDBOX_FILES_DIR),
-                         config.SANDBOX_FILES_DIR, sandbox=True),
 }
+SANDBOXES = {}  # researcher id -> that researcher's own sandbox workspace
+MODEL = {"llm": None}
+
+
+def sandbox_for(researcher_id):
+    """Each researcher's sandbox is created the first time they open it and kept for the server's life."""
+    space = SANDBOXES.get(researcher_id)
+    if space is None:
+        db = Database(config.SANDBOX_DIR / f"researcher_{researcher_id}.db")
+        files = config.SANDBOX_DIR / f"researcher_{researcher_id}_files"
+        space = Workspace(f"sandbox {researcher_id}", db, SandboxMail(db, files), files, sandbox=True)
+        if MODEL["llm"] is not None:
+            space.start(MODEL["llm"])
+        SANDBOXES[researcher_id] = space
+    return space
 hasher = PasswordHasher()
 failed_logins = {}
 
@@ -87,8 +99,8 @@ async def lifespan(app):
     except RuntimeError:
         live_sources = None
         log.warning("OPENALEX_API_KEY is missing; live reviews cannot read papers")
+    MODEL["llm"] = model
     SPACES["live"].start(model, sources=live_sources)
-    SPACES["sandbox"].start(model)
     task = asyncio.create_task(live_scheduler())
     yield
     task.cancel()
@@ -142,9 +154,10 @@ def current_researcher(request: Request):
 
 
 def workspace(mode: str = Query("live", pattern="^(live|sandbox)$"), researcher=Depends(current_researcher)):
-    space = SPACES[mode]
-    if space.sandbox:
-        space.db.mirror_researcher(researcher)
+    if mode == "live":
+        return SPACES["live"]
+    space = sandbox_for(researcher["id"])
+    space.db.mirror_researcher(researcher)
     return space
 
 

@@ -23,14 +23,16 @@ def require(name):
 DATA_DIR = _path("DATA_DIR", "data")
 DATABASE_PATH = _path("DATABASE_PATH", "data/research_helper.db")
 FILES_DIR = _path("FILES_DIR", "data/files")
-# Sandbox has its own database, files and clock, so it never touches live reviews.
-SANDBOX_DATABASE_PATH = _path("SANDBOX_DATABASE_PATH", "data/sandbox.db")
-SANDBOX_FILES_DIR = _path("SANDBOX_FILES_DIR", "data/sandbox_files")
+# Every researcher gets their own sandbox: own database, files and clock, so one person moving
+# the clock or waiting on the agents never touches anyone else, and nothing touches live reviews.
+SANDBOX_DIR = _path("SANDBOX_DIR", "data/sandboxes")
 SANDBOX_DEMO_DB = DATA_DIR / "sandbox_demo.db"
 SANDBOX_DEMO_FILES = DATA_DIR / "sandbox_demo_files"
 
 # Live reviews are checked on this interval; sandbox runs only when the researcher acts.
 SCHEDULER_SECONDS = int(os.environ.get("SCHEDULER_SECONDS", "60"))
+# How many papers the agents work on at the same time, across all researchers and sandboxes.
+AGENT_PARALLEL = int(os.environ.get("AGENT_PARALLEL", "4"))
 
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 # Signup protection: the access code and the Turnstile secret stay on the server only.

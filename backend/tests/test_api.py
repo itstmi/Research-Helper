@@ -10,9 +10,8 @@ def api(tmp_path_factory):
     folder = tmp_path_factory.mktemp("api")
     os.environ.update({
         "DATABASE_PATH": str(folder / "live.db"),
-        "SANDBOX_DATABASE_PATH": str(folder / "sandbox.db"),
+        "SANDBOX_DIR": str(folder / "sandboxes"),
         "FILES_DIR": str(folder / "files"),
-        "SANDBOX_FILES_DIR": str(folder / "sandbox_files"),
         "SIGNUP_CODE": "night owl",
         "TURNSTILE_SECRET": "test-secret",
         # Empty so tests never use the real Google client from backend/.env.
