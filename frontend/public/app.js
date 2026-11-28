@@ -2,6 +2,7 @@ import { api, el, fileUrl, when } from "/shared/api.js";
 import { TURNSTILE_SITEKEY } from "/shared/config.js";
 import { describe, RECENT_ACTIONS } from "/shared/events.js";
 import { getMode, setMode } from "/shared/mode.js";
+import { foldCard, guideBody, guideCard, GUIDES, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
 
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -56,71 +57,6 @@ function sidePanel(title, ...body) {
 
 function stat(n, label) {
   return el("div", { class: "side-stat" }, el("strong", {}, n), el("span", {}, label));
-}
-
-// "About this page": a closed card at the top of the right column. It opens in place and
-// scrolls inside itself, so the page never grows. Open or closed is remembered per page.
-const GUIDES = {
-  dashboard: {
-    lead: "Your review at a glance, and the way into everything else.",
-    parts: [
-      ["The four cards", "Each card counts papers in one situation, such as emails waiting for you or authors who have not replied. Click a card to open exactly those papers."],
-      ["The coloured bar", "One block per paper, coloured by where it stands. Hover a block to see the paper, click it to open."],
-      ["Recent", "The last ten things that happened in this review, newest first."],
-      ["Agents at work", "The latest decisions of the four agents. The live agent view shows every step as it happens."],
-      ["New review", "Starts a review. Add the DOIs of papers that say their data is available on request and the agents take it from there."],
-    ],
-  },
-  papers: {
-    lead: "Every paper in the review and how far its request has gone.",
-    parts: [
-      ["The steps", "Each request moves through the same steps. Request first, a reminder after 14 days, then a co-author, then the journal editor once, then closed."],
-      ["Filters", "Waiting means the author has not replied yet. Needs you means the author asked for something only you can give, such as a signed agreement."],
-      ["Next check", "The date the agents look at a paper again. Nothing happens to a paper before that date unless a reply arrives."],
-      ["Open a paper", "Shows every letter sent and received, who was contacted and where their email was found, the files that came in and each decision the agents made."],
-    ],
-  },
-  emails: {
-    lead: "Requests the agents wrote and are holding until you read them.",
-    parts: [
-      ["Why you approve", "The first email of a review goes out only after you read it. Once you approve, later emails of that review follow the same pattern without asking again."],
-      ["The checks", "Ticks next to each letter confirm it carries your name, ORCID, institution and PROSPERO ID, asks only for anonymised data, lets the author say no, and has no links."],
-      ["Sending", "Emails leave from your own Gmail. Connect it on the Account page. Until then they stay here as drafts."],
-    ],
-  },
-  report: {
-    lead: "The numbers you need for item 9 of PRISMA, counted from the record.",
-    parts: [
-      ["What PRISMA is", "PRISMA 2020 is the reporting guideline most journals ask systematic reviews to follow. It is a checklist of what a review must tell its readers."],
-      ["What item 9 asks", "Item 9 asks how data were collected from reports, including any process for obtaining or confirming data from study investigators. Asking authors for data is exactly that."],
-      ["Reading the flow", "Start at the top with every paper in the review. Going down, each box is a part of the one above it. Boxes on the right are the papers that stopped at that step, such as authors who never replied."],
-      ["The bottom row", "What the authors who replied did. Sent data, declined, asked for an agreement or protocol, or replied without deciding yet."],
-      ["The methods text", "A paragraph built from the same numbers, ready to paste into the Methods section of your paper. Read it before you use it."],
-    ],
-  },
-  account: {
-    lead: "Who the agents write as, and the mailbox they write from.",
-    parts: [
-      ["Your details", "Name, ORCID, institution and supervisor go into every request, so authors can check that a real researcher is asking."],
-      ["Mailbox", "Connect Gmail so approved emails go out from your own address. The agents read only the replies to their own requests. Disconnect at any time."],
-      ["Daily cap", "At most 40 emails go out in a day, so a university mailbox is not flagged for sending too much."],
-    ],
-  },
-};
-
-function guideCard(page) {
-  const guide = GUIDES[page];
-  if (!guide) return null;
-  const key = `rh_guide_${page}`;
-  let open = false;
-  try { open = localStorage.getItem(key) === "open"; } catch {}
-  const card = el("details", { class: "side-panel guide", open },
-    el("summary", {}, el("span", {}, "About this page"), el("span", { class: "chev", "aria-hidden": "true" })),
-    el("div", { class: "guide-body", tabindex: "0" },
-      el("p", { class: "guide-lead" }, guide.lead),
-      el("dl", {}, guide.parts.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)]))));
-  card.addEventListener("toggle", () => { try { localStorage.setItem(key, card.open ? "open" : "closed"); } catch {} });
-  return card;
 }
 
 async function activity() {
@@ -761,6 +697,41 @@ async function accountPage(query = "") {
   ], side, "account"));
 }
 
+// About: the whole system in plain words, then a closed card for every page
+
+function aboutPage() {
+  setChrome("about");
+  const pages = ["dashboard", "papers", "emails", "report", "account", "agents"];
+  show(
+    head("About Research Helper", "What it does, how it works and what every page means"),
+    el("section", { class: "about-intro" },
+      el("div", { class: "panel" },
+        el("h2", {}, "What it is"),
+        el("p", {}, "Many papers say their data is available on request"),
+        el("p", {}, "Asking every author, waiting, reminding and keeping track takes weeks so most review teams never do it"),
+        el("p", {}, "Research Helper does that part for you. Four AI agents write to the authors from your own email, follow up and check the files that come back"),
+        el("p", {}, "You keep the final say on everything")),
+      el("div", { class: "panel" },
+        el("h2", {}, "What it never does"),
+        el("ul", { class: "rules" },
+          el("li", {}, "Never sends the first email of a review without you"),
+          el("li", {}, "Never invents, changes or cleans data"),
+          el("li", {}, "Never signs an agreement for you"),
+          el("li", {}, "Never writes to an author who said no"),
+          el("li", {}, "Never sends more than 40 emails a day")))),
+    el("section", { class: "spaced" },
+      el("h2", {}, "How it works"),
+      el("ol", { class: "how" }, HOW_STEPS.map(([t, d]) => el("li", {}, el("strong", {}, t), el("span", {}, d))))),
+    el("section", { class: "spaced" },
+      el("h2", {}, "Every page and word"),
+      el("p", { class: "muted" }, "Open a card to read it. Each one scrolls on its own"),
+      el("div", { class: "about-cards" },
+        foldCard("about_words", "Words you will see", el("div", { class: "guide-body", tabindex: "0" },
+          el("dl", {}, WORDS.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)])))),
+        pages.map((p) => foldCard(`about_${p}`, GUIDES[p].title, guideBody(GUIDES[p])))))
+  );
+}
+
 // Mode and router
 
 function switchMode(mode) {
@@ -782,6 +753,7 @@ async function route() {
       case "emails": return await emailsPage();
       case "report": return await reportPage();
       case "account": return await accountPage(query);
+      case "about": return aboutPage();
       default: return await dashboardPage();
     }
   } catch (error) {

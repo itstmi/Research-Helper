@@ -18,3 +18,4 @@
 .sandbox-pill { color: #d7ecdf; border-color: #8fc1a9; background: #1d3b37; }
 .log .line { grid-template-columns: 96px 1fr; }
 .log .line > div { display: block; }
+.agent-guide { max-width: 520px; margin: -8px 0 18px; }

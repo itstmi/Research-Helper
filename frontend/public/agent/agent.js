@@ -1,6 +1,7 @@
 import { api, el, when } from "/shared/api.js";
 import { describe } from "/shared/events.js";
 import { getMode } from "/shared/mode.js";
+import { guideCard } from "/shared/guides.js";
 
 const AGENTS = [
   { id: "orchestrator", icon: "🧭", name: "Orchestrator", job: "Owns each case and picks the next step" },
@@ -100,23 +101,28 @@ async function start() {
   }
   buildLamps();
   buildFilters();
+  document.getElementById("guide").replaceChildren(guideCard("agents"));
   try {
     const reviews = await api("/api/reviews");
     if (!reviews.length) {
-      log.replaceChildren(el("p", { class: "empty" }, "No review yet. Start one on ", el("a", { href: "https://rh.faahtech.pk" }, "rh.faahtech.pk"), "."));
+      // Connected but nothing to show yet. Look again every 15 seconds so a new review appears by itself.
+      statusLine.textContent = "Connected, no review yet";
+      log.replaceChildren(el("p", { class: "empty" }, "No review yet. Start one on ", el("a", { href: "https://rh.faahtech.pk" }, "rh.faahtech.pk")));
+      timer = setTimeout(start, 15000);
       return;
     }
     const wanted = Number(new URLSearchParams(location.search).get("review"));
     const review = reviews.find((r) => r.id === wanted) || reviews[0];
     reviewId = review.id;
-    document.getElementById("review").textContent = `${review.title}. Every decision with its reason and evidence.`;
+    document.getElementById("review").textContent = `${review.title}, every decision with its reason and evidence`;
     poll();
   } catch (error) {
     if (error.status === 401) {
       statusLine.textContent = "Not logged in";
       log.replaceChildren(el("p", { class: "empty" }, "Log in on ", el("a", { href: "https://rh.faahtech.pk" }, "rh.faahtech.pk"), " first, then reload this page."));
     } else {
-      statusLine.textContent = error.message;
+      statusLine.textContent = "Cannot reach the server, trying again";
+      timer = setTimeout(start, 15000);
     }
   }
 }

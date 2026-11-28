@@ -429,3 +429,19 @@ dialog.sheet .muted { margin: 0 0 16px; font-size: 14px; }
 .guide dt { color: var(--lamp); font-weight: 700; font-size: 13.5px; }
 .guide dd { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; }
 .dash-side > .guide { margin-bottom: 18px; }
+
+/* About page */
+.about-intro { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+.about-intro h2 { font-size: 20px; margin-bottom: 8px; }
+.about-intro p { color: var(--muted); margin: 8px 0 0; }
+.how { list-style: none; counter-reset: how; margin: 14px 0 0; padding: 0; display: grid; gap: 0; max-width: 760px; }
+.how li { counter-increment: how; display: grid; grid-template-columns: 40px 1fr; column-gap: 14px; padding: 0 0 18px; position: relative; }
+.how li::before { content: counter(how); grid-row: span 2; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--night-deep); border: 1px solid var(--lamp); color: var(--lamp); font-weight: 700; font-size: 14px; }
+.how li:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 32px; bottom: 2px; width: 1px; background: var(--line); }
+.how strong { color: var(--paper); }
+.how span { color: var(--muted); font-size: 14.5px; }
+.about-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; margin-top: 14px; }
+@media (max-width: 900px) { .about-intro, .about-cards { grid-template-columns: 1fr; } }
+.about-intro { align-items: stretch; }
+.about-intro .panel { margin: 0; }
+.about-intro p { margin: 6px 0 0; }

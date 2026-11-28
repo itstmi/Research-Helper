@@ -1,0 +1,117 @@
+// Plain explanations of every page, used by the "About this page" cards and the About page.
+// One idea per line, everyday words, no trailing full stops.
+import { el } from "./api.js";
+
+export const GUIDES = {
+  dashboard: {
+    title: "Dashboard",
+    lead: "Your review at a glance and the way into everything else",
+    parts: [
+      ["The four cards", "Each card counts papers in one situation like emails waiting for you or authors who have not replied yet. Click a card to see exactly those papers"],
+      ["The coloured bar", "One block for each paper, coloured by where it stands. Point at a block to see the paper and click to open it"],
+      ["Recent", "The last ten things that happened in this review with the newest on top"],
+      ["Agents at work", "The latest decisions of the four agents. The live agent view shows every step as it happens"],
+      ["New review", "Starts a review. Paste the DOIs of papers that say their data is available on request and the agents take it from there"],
+    ],
+  },
+  papers: {
+    title: "Papers",
+    lead: "Every paper in the review and how far its request has gone",
+    parts: [
+      ["The steps", "Every request moves the same way. First request, then a reminder after 14 days, then a co-author, then the journal editor once, then closed"],
+      ["Waiting", "The author has not replied yet"],
+      ["Needs you", "The author asked for something only you can give like a signed agreement or your study protocol"],
+      ["Next check", "The day the agents look at a paper again. Nothing happens to it before then unless a reply comes in"],
+      ["Opening a paper", "Shows every email sent and received, who was contacted and where their address was found, the files that came in and every decision the agents made"],
+    ],
+  },
+  emails: {
+    title: "Emails",
+    lead: "Requests the agents wrote and are holding until you read them",
+    parts: [
+      ["Why you approve", "The first email of a review goes out only after you read it. After that the rest of that review follows the same pattern without asking again"],
+      ["The ticks", "They confirm each email has your name, ORCID, institution and PROSPERO ID, asks only for anonymised data, lets the author say no and has no links"],
+      ["Sending", "Emails leave from your own Gmail. Connect it on the Account page and until then they stay here as drafts"],
+    ],
+  },
+  report: {
+    title: "Report",
+    lead: "The numbers you need for item 9 of PRISMA, counted from the record",
+    parts: [
+      ["PRISMA", "PRISMA 2020 is the reporting guideline most journals ask systematic reviews to follow. It is a checklist of what a review must tell its readers"],
+      ["Item 9", "Asks how data were collected from the studies, including any effort to get or confirm data from the study authors. Asking authors for data is exactly that"],
+      ["Reading the flow", "Start at the top with every paper in the review. Each box going down is part of the one above it and the boxes on the right are papers that stopped at that step"],
+      ["The bottom row", "What the authors who replied did. Sent data, said no, asked for an agreement or protocol, or replied without deciding yet"],
+      ["Methods text", "A paragraph made from the same numbers that you can paste into the Methods section of your paper. Read it first"],
+    ],
+  },
+  account: {
+    title: "Account",
+    lead: "Who the agents write as and the mailbox they write from",
+    parts: [
+      ["Your details", "Name, ORCID, institution and supervisor go into every request so authors can see a real researcher is asking"],
+      ["Mailbox", "Connect Gmail so approved emails go out from your own address. The agents read only the replies to their own requests and you can disconnect any time"],
+      ["Daily cap", "No more than 40 emails go out in a day so a university mailbox is never flagged for sending too much"],
+    ],
+  },
+  agents: {
+    title: "Live agent view",
+    lead: "Every step the agents take, as it happens, with the reason behind it",
+    parts: [
+      ["The four lamps", "One for each agent. A lamp lights up when that agent does something and the number counts its steps"],
+      ["Orchestrator", "Looks after each paper and decides what happens next"],
+      ["Contact finder", "Finds who to write to and saves where the email address was found in the paper"],
+      ["Correspondence", "Writes the emails and reads the replies"],
+      ["Data checker", "Opens files that arrive and checks them against what the paper reported without changing anything"],
+      ["Filters", "Show one agent at a time. You shows the steps you took yourself like approving an email"],
+    ],
+  },
+};
+
+export const WORDS = [
+  ["Systematic review", "A study that gathers every paper on one question and combines their results"],
+  ["Data available upon request", "A line in a paper saying the authors will share their data if someone asks. Often nobody does because asking takes so long"],
+  ["DOI", "The permanent ID of a paper like 10.12669/pjms.41.4.11718"],
+  ["PROSPERO", "The register where systematic reviews are recorded before they start. Your PROSPERO ID shows authors the review is real"],
+  ["ORCID", "Your permanent researcher ID. Authors can look you up with it"],
+  ["Agent", "A piece of AI that does one job and explains why it chose each step"],
+  ["Orchestrator", "The agent in charge of each paper who decides the next step and calls the others"],
+  ["Corresponding author", "The author named in the paper as the one to contact"],
+  ["Co-author", "Anyone else who wrote the paper. Asked when the first author does not answer"],
+  ["Data use agreement", "A form some authors want signed before they share data. Only you or your supervisor can sign it"],
+  ["Protocol", "The plan of your review. Some authors ask to see it first"],
+  ["Checksum", "A fingerprint of a file. If even one letter changes the fingerprint changes so it proves the file was not altered"],
+  ["Sandbox", "Practice mode with made-up papers and authors. Nobody real is emailed and you can move the clock forward"],
+];
+
+export const STEPS = [
+  ["You start a review", "Paste the DOIs of the papers that say their data is available on request"],
+  ["The agents read each paper", "They find the data statement and the author to write to, and keep the line where the email address appears"],
+  ["You read the first email", "Nothing goes out until you approve it"],
+  ["They follow up", "A reminder after 14 days, then a co-author, then the journal editor once"],
+  ["Replies come in", "Each reply is sorted. Anything unclear or that needs a signature comes to you"],
+  ["Files are checked", "The data checker compares each file with the paper and records a checksum. It never changes the data"],
+  ["You get the report", "PRISMA item 9 numbers and a methods paragraph made from the record"],
+];
+
+export function guideBody(guide) {
+  return el("div", { class: "guide-body", tabindex: "0" },
+    el("p", { class: "guide-lead" }, guide.lead),
+    el("dl", {}, guide.parts.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)])));
+}
+
+// A card that is closed by default, opens in place and scrolls inside itself.
+// Open or closed is remembered for each card.
+export function foldCard(key, title, body, extraClass = "") {
+  let open = false;
+  try { open = localStorage.getItem(`rh_guide_${key}`) === "open"; } catch {}
+  const card = el("details", { class: `side-panel guide ${extraClass}`.trim(), open },
+    el("summary", {}, el("span", {}, title), el("span", { class: "chev", "aria-hidden": "true" })), body);
+  card.addEventListener("toggle", () => { try { localStorage.setItem(`rh_guide_${key}`, card.open ? "open" : "closed"); } catch {} });
+  return card;
+}
+
+export function guideCard(page) {
+  const guide = GUIDES[page];
+  return guide ? foldCard(page, "About this page", guideBody(guide)) : null;
+}
