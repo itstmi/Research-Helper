@@ -32,7 +32,7 @@ function pill(caseState) {
 function current() { const seq = state.seq; return () => seq === state.seq; }
 
 function show(...nodes) {
-  clearInterval(state.poll);
+  clearTimeout(state.poll);
   view.replaceChildren(...nodes.flat().filter(Boolean));
 }
 
@@ -368,51 +368,75 @@ function sandboxClock(clock, busy, onMoved) {
     el("div", { class: "row" }, move(24, "+1 day"), move(24 * 7, "+1 week"), move(24 * 14, "+2 weeks")));
 }
 
-async function dashboardPage() {
-  setChrome("dashboard");
-  const still = current();
-  const review = await loadReviews();
-  const [cases, pending, feed] = review
-    ? await Promise.all([
+async function dashboardData(review) {
+  return review
+    ? Promise.all([
         api(`/api/reviews/${review.id}/cases`),
         api(`/api/reviews/${review.id}/pending`),
         api(`/api/reviews/${review.id}/events`),
       ])
     : [[], { emails: [] }, { events: [], busy: false, clock: null }];
+}
+
+// The page is drawn once. While the agents work only the numbers, lists and clock are
+// redrawn in place, so an open guide card, its scroll and any message stay where they are.
+async function dashboardPage() {
+  setChrome("dashboard");
+  const still = current();
+  const review = await loadReviews();
+  const data = await dashboardData(review);
   if (!still()) return;
-  const count = (s) => cases.filter((c) => c.state === s).length;
-  const waiting = pending.emails.length;
 
-  const recent = feed.events.filter((e) => RECENT_ACTIONS.has(e.action)).slice(-10).reverse();
+  const slots = {
+    sub: el("p", {}), strip: el("div", {}), cards: el("section", { class: "cards", "aria-label": "Summary" }),
+    clock: el("div", {}), recent: el("div", {}), feed: el("div", {}),
+  };
   const agentLink = `https://rh-agent.faahtech.pk/?mode=${getMode()}${review ? `&review=${review.id}` : ""}`;
-
   show(
-    head(`${greeting()}, ${firstName()}`,
-      review ? `${review.title}, PROSPERO ${review.prospero_id}, ${cases.length} papers` : "No review yet. The numbers below fill in once you start one.",
-      headTools(review)),
-    cases.length ? progressStrip(cases) : null,
-    el("section", { class: "cards", "aria-label": "Summary" },
-      card(waiting, waiting === 1 ? "email waits for your approval" : "emails wait for your approval", waiting ? "Read and approve" : "Nothing to approve", "#/emails", waiting > 0),
-      card(count("waiting_reply"), "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
-      card(count("data_received"), "datasets received and checked", "Open the papers", "#/papers?show=data_received"),
-      card(count("waiting_researcher"), "requests need your action", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0)),
-    sandbox() && review ? sandboxClock(feed.clock, feed.busy, dashboardPage) : null,
+    el("section", { class: "page-head" },
+      el("div", {}, el("h1", {}, `${greeting()}, ${firstName()}`), slots.sub), headTools(review)),
+    slots.strip, slots.cards, slots.clock,
     el("div", { class: "split" },
-      el("section", {}, el("h2", {}, "Recent"),
-        recent.length
-          ? el("ol", { class: "timeline" }, recent.map((e) => {
-              const d = describe(e);
-              return el("li", {}, el("time", { datetime: e.created_at }, when(e.created_at, true)),
-                el("a", { href: `#/papers/${e.case_id}` }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
-            }))
-          : el("p", { class: "muted" }, review ? "Nothing yet. The agents are reading the papers." : "Nothing yet.")),
-      el("section", { class: "dash-side" }, guideCard("dashboard"), el("h2", {}, "Agents at work"),
-        feed.events.length
-          ? el("div", { class: "feed" }, feed.events.slice(-4).reverse().map(feedLine))
-          : el("p", { class: "muted" }, "The agents are idle until there are papers to work on."),
+      el("section", {}, el("h2", {}, "Recent"), slots.recent),
+      el("section", { class: "dash-side" }, guideCard("dashboard"), el("h2", {}, "Agents at work"), slots.feed,
         el("a", { class: "more", href: agentLink, target: "_blank", rel: "noopener" }, "Open the live agent view"))),
   );
-  if (feed.busy) state.poll = setInterval(dashboardPage, 4000);
+
+  const refresh = async () => {
+    clearTimeout(state.poll);
+    const fresh = await dashboardData(review).catch(() => null);
+    if (!still()) return;
+    if (fresh) fillDashboard(slots, review, fresh, refresh);
+    if (!fresh || fresh[2].busy) state.poll = setTimeout(refresh, 4000);
+  };
+  fillDashboard(slots, review, data, refresh);
+  if (data[2].busy) state.poll = setTimeout(refresh, 4000);
+}
+
+function fillDashboard(slots, review, [cases, pending, feed], refresh) {
+  const count = (s) => cases.filter((c) => c.state === s).length;
+  const waiting = pending.emails.length;
+  const recent = feed.events.filter((e) => RECENT_ACTIONS.has(e.action)).slice(-10).reverse();
+  slots.sub.textContent = review
+    ? `${review.title}, PROSPERO ${review.prospero_id}, ${cases.length} papers`
+    : "No review yet. The numbers below fill in once you start one";
+  slots.strip.replaceChildren(cases.length ? progressStrip(cases) : "");
+  slots.cards.replaceChildren(
+    card(waiting, waiting === 1 ? "email waits for your approval" : "emails wait for your approval", waiting ? "Read and approve" : "Nothing to approve", "#/emails", waiting > 0),
+    card(count("waiting_reply"), "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
+    card(count("data_received"), "datasets received and checked", "Open the papers", "#/papers?show=data_received"),
+    card(count("waiting_researcher"), "requests need your action", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
+  slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed.clock, feed.busy, refresh) : "");
+  slots.recent.replaceChildren(recent.length
+    ? el("ol", { class: "timeline" }, recent.map((e) => {
+        const d = describe(e);
+        return el("li", {}, el("time", { datetime: e.created_at }, when(e.created_at, true)),
+          el("a", { href: `#/papers/${e.case_id}` }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
+      }))
+    : el("p", { class: "muted" }, review ? "Nothing yet. The agents are reading the papers" : "Nothing yet"));
+  slots.feed.replaceChildren(feed.events.length
+    ? el("div", { class: "feed" }, feed.events.slice(-4).reverse().map(feedLine))
+    : el("p", { class: "muted" }, "The agents are idle until there are papers to work on"));
 }
 
 // Papers
@@ -744,7 +768,7 @@ function switchMode(mode) {
 
 async function route() {
   state.seq += 1;
-  clearInterval(state.poll);
+  clearTimeout(state.poll);
   const [path, query = ""] = location.hash.replace(/^#/, "").split("?");
   const parts = path.split("/").filter(Boolean);
   try {
