@@ -7,8 +7,12 @@ def prisma_report(db, review_id, researcher_id):
         return None
     cases = db.list_cases(review_id, researcher_id)
     rows = []
-    totals = {"papers": len(cases), "requested": 0, "replied": 0, "data_received": 0, "partial": 0,
-              "refused": 0, "needs_researcher": 0, "no_response": 0, "not_eligible": 0}
+    # Every paper lands in exactly one box, so the flow always adds up:
+    # papers = not asked + asked, asked = replied + no response, replied = the four reply outcomes.
+    totals = {"papers": len(cases), "not_asked": 0, "not_eligible": 0, "requested": 0, "replied": 0,
+              "no_response": 0, "data_received": 0, "partial": 0, "refused": 0, "needs_researcher": 0,
+              "other_reply": 0}
+    substantive = lambda label: label not in ("bounce", "out_of_office")
 
     for case in cases:
         messages = db.list_messages(case["id"])
@@ -17,31 +21,36 @@ def prisma_report(db, review_id, researcher_id):
         files = db.list_files(case["id"])
         contacts = db.list_contacts(case["id"])
 
-        if case["state"] == "closed" and not sent:
-            outcome = "not eligible (no 'upon request' statement)"
-            totals["not_eligible"] += 1
-        elif "partial_data" in labels:
-            outcome = "partial data received"
-            totals["partial"] += 1
-        elif files:
-            outcome = "data received"
-            totals["data_received"] += 1
-        elif "refused" in labels:
-            outcome = "refused"
-            totals["refused"] += 1
-        elif case["state"] == "waiting_researcher":
-            outcome = "waiting for researcher (agreement or protocol requested)"
-            totals["needs_researcher"] += 1
-        elif sent:
-            outcome = "no response yet" if case["state"] != "closed" else "no response"
-            totals["no_response"] += 1
+        if not sent:
+            totals["not_asked"] += 1
+            if case["state"] == "closed":
+                outcome = "not eligible (no 'upon request' statement)"
+                totals["not_eligible"] += 1
+            else:
+                outcome = "not contacted yet"
         else:
-            outcome = "not contacted yet"
-
-        if sent:
             totals["requested"] += 1
-        if any(label not in ("bounce", "out_of_office") for label in labels):
-            totals["replied"] += 1
+            replied = bool(files) or any(substantive(l) for l in labels) or case["state"] == "waiting_researcher"
+            if not replied:
+                outcome = "no response yet" if case["state"] != "closed" else "no response"
+                totals["no_response"] += 1
+            else:
+                totals["replied"] += 1
+                if "partial_data" in labels:
+                    outcome = "partial data received"
+                    totals["partial"] += 1
+                elif files:
+                    outcome = "data received"
+                    totals["data_received"] += 1
+                elif "refused" in labels:
+                    outcome = "refused"
+                    totals["refused"] += 1
+                elif case["state"] == "waiting_researcher":
+                    outcome = "waiting for researcher (agreement or protocol requested)"
+                    totals["needs_researcher"] += 1
+                else:
+                    outcome = "replied, no decision yet"
+                    totals["other_reply"] += 1
 
         rows.append({
             "case_id": case["id"],
@@ -62,7 +71,8 @@ def prisma_report(db, review_id, researcher_id):
         f"Investigators replied for {totals['replied']} studies. Complete data were received for "
         f"{totals['data_received']} studies and partial data for {totals['partial']}. "
         f"{totals['refused']} requests were declined, {totals['needs_researcher']} required a data use agreement "
-        f"or protocol, and {totals['no_response']} received no response. "
+        f"or protocol, {totals['other_reply']} replied without a decision yet, and {totals['no_response']} "
+        f"received no response. "
         f"Received files were stored unchanged with SHA-256 checksums. Correspondence was managed with "
         f"Research Helper, an AI agent tool; all emails were approved by the review team before the first "
         f"request and no data were generated or altered by AI."

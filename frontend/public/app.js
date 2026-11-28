@@ -574,7 +574,7 @@ async function reportPage() {
   const still = current();
   const review = await loadReviews();
   const r = review ? await api(`/api/reviews/${review.id}/report`) : {
-    totals: { papers: 0, requested: 0, replied: 0, data_received: 0, partial: 0, refused: 0, needs_researcher: 0, no_response: 0 },
+    totals: { papers: 0, not_asked: 0, requested: 0, replied: 0, data_received: 0, partial: 0, refused: 0, needs_researcher: 0, other_reply: 0, no_response: 0 },
     studies: [], methods_text: "The text for your methods section is written from the record once requests have gone out.",
   };
   const feed = review ? await api(`/api/reviews/${review.id}/events`) : { events: [] };
@@ -606,14 +606,16 @@ async function reportPage() {
   show(withSide([
     head("PRISMA item 9", "Built only from the record of requests and replies, never written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
     el("section", { class: "pflow", "aria-label": "Request outcomes" },
-      el("div", { class: "prow" }, box(t.papers, "studies said data was available on request", "#/papers")),
+      el("div", { class: "prow" }, box(t.papers, "papers in the review", "#/papers"),
+        box(t.not_asked, "not asked yet, or no data statement", "#/papers", "side")),
       el("div", { class: "prow" }, box(t.requested, "authors were asked for their data", "#/papers"),
         box(t.no_response, "did not respond", "#/papers?show=waiting_reply", "side")),
       el("div", { class: "prow" }, box(t.replied, "authors replied", "#/papers")),
       el("div", { class: "pbranch" },
         box(t.data_received + t.partial, "sent complete or partial data", "#/papers?show=data_received", "good"),
         box(t.refused, "declined", "#/papers?show=closed"),
-        box(t.needs_researcher, "asked for an agreement or protocol", "#/papers?show=waiting_researcher"))),
+        box(t.needs_researcher, "asked for an agreement or protocol", "#/papers?show=waiting_researcher"),
+        box(t.other_reply, "replied, no decision yet", "#/papers?show=waiting_reply"))),
     el("section", { class: "paper-letter methods" }, el("h2", {}, "For your methods section"), el("p", {}, r.methods_text), review ? copy : null),
     el("table", { class: "spaced" },
       el("thead", {}, el("tr", {}, el("th", {}, "Study"), el("th", {}, "Emails sent"), el("th", {}, "Outcome"))),

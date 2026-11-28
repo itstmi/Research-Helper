@@ -47,3 +47,21 @@ def test_events_keep_detail_as_json(db):
     db.log_event("contact_finder", "found_email", {"email": "a@b.org", "source": "PMC"}, case_id=case)
     events = db.list_events(case_id=case)
     assert events[0]["detail"]["source"] == "PMC"
+
+
+def test_report_boxes_always_add_up(tmp_path):
+    from research_helper.report import prisma_report
+    db = Database(tmp_path / "r.db")
+    researcher = db.add_researcher("r@uni.edu.pk", "R")
+    review = db.add_review(researcher, "Review", prospero_id="CRD42026000001")
+    not_asked = db.add_case(review, "10.1/a")
+    silent = db.add_case(review, "10.1/b")
+    db.add_message(silent, "out", "Dear", status="sent", subject="s", kind="request")
+    unclear = db.add_case(review, "10.1/c")
+    db.add_message(unclear, "out", "Dear", status="sent", subject="s", kind="request")
+    reply = db.add_message(unclear, "in", "Let me check", status="received", subject="re")
+    db.update_message(reply, label="other", status="labelled")
+    t = prisma_report(db, review, researcher)["totals"]
+    assert t["papers"] == t["not_asked"] + t["requested"] == 3
+    assert t["requested"] == t["replied"] + t["no_response"] == 2
+    assert t["replied"] == t["data_received"] + t["partial"] + t["refused"] + t["needs_researcher"] + t["other_reply"] == 1

@@ -405,7 +405,7 @@ dialog.sheet .muted { margin: 0 0 16px; font-size: 14px; }
 .prow > .pbox:first-child::after { content: ""; position: absolute; left: 34px; bottom: -27px; width: 2px; height: 26px; background: var(--lamp); }
 /* arrow right to the drop-out box */
 .prow > .pbox.side::before { content: ""; position: absolute; left: -35px; top: 50%; width: 34px; height: 2px; background: var(--faint); }
-.pbranch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; position: relative; padding-top: 14px; border-top: 2px solid var(--lamp); margin-top: -12px; }
+.pbranch { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; position: relative; padding-top: 14px; border-top: 2px solid var(--lamp); margin-top: -12px; }
 .pbranch .pbox { flex-direction: column; gap: 6px; }
 .pbranch .pbox strong { font-size: 24px; }
 .pbranch .pbox span { font-size: 13.5px; }
