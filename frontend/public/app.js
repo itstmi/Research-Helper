@@ -601,18 +601,19 @@ async function reportPage() {
     try { await navigator.clipboard.writeText(r.methods_text); e.target.textContent = "Copied"; }
     catch { e.target.textContent = "Select the text and copy it"; }
   } }, "Copy text");
-  const stage = (n, label, href) => el("a", { class: "stage", href }, el("strong", {}, n), el("span", {}, label));
+  // Drawn like a PRISMA flow diagram: the main path goes down, those who drop out branch to the right.
+  const box = (n, label, href, tone = "") => el("a", { class: `pbox ${tone}`, href }, el("strong", {}, n), el("span", {}, label));
   show(withSide([
     head("PRISMA item 9", "Built only from the record of requests and replies, never written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
-    el("section", { class: "flow", "aria-label": "Request outcomes" },
-      stage(t.papers, "studies said data was available on request", "#/papers"),
-      stage(t.requested, "were asked for their data", "#/papers"),
-      stage(t.replied, "authors replied", "#/papers"),
-      el("div", { class: "outcomes" },
-        stage(t.data_received + t.partial, "sent complete or partial data", "#/papers?show=data_received"),
-        stage(t.refused, "declined", "#/papers?show=closed"),
-        stage(t.needs_researcher, "asked for an agreement or protocol", "#/papers?show=waiting_researcher"),
-        stage(t.no_response, "did not respond", "#/papers?show=waiting_reply"))),
+    el("section", { class: "pflow", "aria-label": "Request outcomes" },
+      el("div", { class: "prow" }, box(t.papers, "studies said data was available on request", "#/papers")),
+      el("div", { class: "prow" }, box(t.requested, "authors were asked for their data", "#/papers"),
+        box(t.no_response, "did not respond", "#/papers?show=waiting_reply", "side")),
+      el("div", { class: "prow" }, box(t.replied, "authors replied", "#/papers")),
+      el("div", { class: "pbranch" },
+        box(t.data_received + t.partial, "sent complete or partial data", "#/papers?show=data_received", "good"),
+        box(t.refused, "declined", "#/papers?show=closed"),
+        box(t.needs_researcher, "asked for an agreement or protocol", "#/papers?show=waiting_researcher"))),
     el("section", { class: "paper-letter methods" }, el("h2", {}, "For your methods section"), el("p", {}, r.methods_text), review ? copy : null),
     el("table", { class: "spaced" },
       el("thead", {}, el("tr", {}, el("th", {}, "Study"), el("th", {}, "Emails sent"), el("th", {}, "Outcome"))),

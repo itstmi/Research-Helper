@@ -348,7 +348,7 @@ dialog.sheet .muted { margin: 0 0 16px; font-size: 14px; }
 .side-panel .feed { max-height: 340px; overflow: auto; }
 .side-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .side-stat { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--night-deep); }
-.side-stat strong { font-family: var(--serif); font-weight: 600; font-size: 22px; color: var(--paper); line-height: 1.2; }
+.side-stat strong { font-family: var(--serif); font-weight: 600; font-size: 19px; color: var(--paper); line-height: 1.2; }
 .side-stat span { font-size: 12.5px; color: var(--muted); }
 .side-big { font-family: var(--serif); font-size: 24px; margin: 0; color: var(--lamp); }
 .side-note { font-size: 13.5px; color: var(--muted); margin: 12px 0 0; }
@@ -390,3 +390,28 @@ dialog.sheet .muted { margin: 0 0 16px; font-size: 14px; }
 .notice.ok { border-left-color: var(--ok); }
 .notice.warn { border-left-color: var(--warn); }
 .mail-status strong { color: var(--paper); word-break: break-all; }
+
+/* Report: a PRISMA style flow. Main path down the left, drop-outs to the right, replies split at the end. */
+.pflow { display: grid; gap: 26px; max-width: 720px; }
+.prow { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 34px; align-items: center; position: relative; }
+.pbox { display: flex; align-items: baseline; gap: 14px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--paper); text-decoration: none; position: relative; }
+.pbox:hover { border-color: #f2c14e88; }
+.pbox strong { font-family: var(--serif); font-weight: 600; font-size: 28px; line-height: 1; min-width: 1.4ch; }
+.pbox span { color: var(--muted); font-size: 14.5px; }
+.pbox.good strong { color: var(--ok); }
+.pbox.side { background: transparent; border-style: dashed; }
+.pbox.side strong { font-size: 22px; }
+/* arrow down from every main box */
+.prow > .pbox:first-child::after { content: ""; position: absolute; left: 34px; bottom: -27px; width: 2px; height: 26px; background: var(--lamp); }
+/* arrow right to the drop-out box */
+.prow > .pbox.side::before { content: ""; position: absolute; left: -35px; top: 50%; width: 34px; height: 2px; background: var(--faint); }
+.pbranch { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; position: relative; padding-top: 14px; border-top: 2px solid var(--lamp); margin-top: -12px; }
+.pbranch .pbox { flex-direction: column; gap: 6px; }
+.pbranch .pbox strong { font-size: 24px; }
+.pbranch .pbox span { font-size: 13.5px; }
+@media (max-width: 700px) {
+  .prow { grid-template-columns: 1fr; gap: 12px; }
+  .prow > .pbox.side::before { display: none; }
+  .prow > .pbox:first-child::after { display: none; }
+  .pbranch { grid-template-columns: 1fr; border-top: 0; margin-top: 0; padding-top: 0; }
+}
