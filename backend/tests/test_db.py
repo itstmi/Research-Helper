@@ -65,3 +65,19 @@ def test_report_boxes_always_add_up(tmp_path):
     assert t["papers"] == t["not_asked"] + t["requested"] == 3
     assert t["requested"] == t["replied"] + t["no_response"] == 2
     assert t["replied"] == t["data_received"] + t["partial"] + t["refused"] + t["needs_researcher"] + t["other_reply"] == 1
+
+
+def test_splitting_the_old_shared_sandbox_keeps_only_your_records(tmp_path):
+    db = Database(tmp_path / "s.db")
+    mine = db.add_researcher("me@uni.edu.pk", "Me")
+    other = db.add_researcher("you@uni.edu.pk", "You")
+    my_case = db.add_case(db.add_review(mine, "Mine", prospero_id="CRD42026000001"), "10.1/a")
+    their_case = db.add_case(db.add_review(other, "Theirs", prospero_id="CRD42026000002"), "10.1/b")
+    db.add_message(their_case, "out", "x", status="sent", subject="s", kind="request")
+    db.log_event("orchestrator", "decision", {"d": 1}, case_id=their_case)
+    db.log_event("orchestrator", "decision", {"d": 2}, case_id=my_case)
+    db.keep_only_researcher(mine)
+    assert [r["title"] for r in db.list_reviews(mine)] == ["Mine"]
+    assert db.list_reviews(other) == []
+    assert db.get_researcher(other) is None
+    assert len(db.list_events(case_id=my_case)) == 1

@@ -26,6 +26,8 @@ FILES_DIR = _path("FILES_DIR", "data/files")
 # Every researcher gets their own sandbox: own database, files and clock, so one person moving
 # the clock or waiting on the agents never touches anyone else, and nothing touches live reviews.
 SANDBOX_DIR = _path("SANDBOX_DIR", "data/sandboxes")
+# The older shared sandbox. Each researcher's records in it are copied into their own sandbox once.
+LEGACY_SANDBOX_DB = _path("LEGACY_SANDBOX_DB", "data/sandbox.db")
 SANDBOX_DEMO_DB = DATA_DIR / "sandbox_demo.db"
 SANDBOX_DEMO_FILES = DATA_DIR / "sandbox_demo_files"
 

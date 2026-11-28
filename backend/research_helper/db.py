@@ -511,3 +511,15 @@ class Database:
     def mark_gmail_seen(self, thread_row_id, seen_ids):
         with self.connect() as conn:
             conn.execute("UPDATE gmail_threads SET seen_ids = ? WHERE id = ?", (json.dumps(seen_ids), thread_row_id))
+
+    def keep_only_researcher(self, researcher_id):
+        """Remove every other researcher's records. Used once when the old shared sandbox is split."""
+        others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
+        with self.connect() as conn:
+            for table in ("events", "sandbox_queue", "files", "messages", "contacts"):
+                conn.execute(f"DELETE FROM {table} WHERE case_id IN ({others})", (researcher_id,))
+            conn.execute(f"DELETE FROM cases WHERE id IN ({others})", (researcher_id,))
+            conn.execute("DELETE FROM reviews WHERE researcher_id != ?", (researcher_id,))
+            conn.execute("DELETE FROM sessions WHERE researcher_id != ?", (researcher_id,))
+            conn.execute("DELETE FROM researchers WHERE id != ?", (researcher_id,))
+

@@ -4,6 +4,7 @@ import hmac
 import logging
 import re
 import secrets
+import sqlite3
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -74,7 +75,14 @@ def sandbox_for(researcher_id):
     """Each researcher's sandbox is created the first time they open it and kept for the server's life."""
     space = SANDBOXES.get(researcher_id)
     if space is None:
-        db = Database(config.SANDBOX_DIR / f"researcher_{researcher_id}.db")
+        path = config.SANDBOX_DIR / f"researcher_{researcher_id}.db"
+        if not path.exists() and config.LEGACY_SANDBOX_DB.exists():
+            # Keep earlier sandbox reviews: copy the old shared file, then drop everyone else's records.
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with sqlite3.connect(config.LEGACY_SANDBOX_DB) as source, sqlite3.connect(path) as target:
+                source.backup(target)
+            Database(path).keep_only_researcher(researcher_id)
+        db = Database(path)
         files = config.SANDBOX_DIR / f"researcher_{researcher_id}_files"
         space = Workspace(f"sandbox {researcher_id}", db, SandboxMail(db, files), files, sandbox=True)
         if MODEL["llm"] is not None:
