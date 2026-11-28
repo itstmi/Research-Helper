@@ -14,8 +14,11 @@
 .log time { color: var(--faint); font-size: 12.5px; padding-top: 2px; }
 .log .case { color: var(--faint); font-size: 12px; margin-left: 6px; }
 .log .line.fresh { background: #f2c14e14; }
-@media (max-width: 820px) { .lamps { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 560px) { .lamps { grid-template-columns: 1fr; } }
 .sandbox-pill { color: #d7ecdf; border-color: #8fc1a9; background: #1d3b37; }
 .log .line { grid-template-columns: 96px 1fr; }
 .log .line > div { display: block; }
-.agent-guide { max-width: 520px; margin: -8px 0 18px; }
+.agent-side { margin-top: 0; }
+.lamps { grid-template-columns: repeat(2, 1fr); }
+.log { min-height: 320px; }
+.log .case { white-space: nowrap; }

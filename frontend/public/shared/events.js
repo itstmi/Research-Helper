@@ -51,7 +51,7 @@ export function describe(event) {
     case "next_step":
       return { ...base, icon: "⏳", text: `Next step: ${d.step}, ${d.state.replace("_", " ")}.`, why: d.reason };
     case "approved_email":
-      return { ...base, icon: "✅", text: `You approved the email to ${d.to}.` };
+      return { ...base, icon: "✅", text: `Approved the email to ${d.to}.` };
     default:
       return { ...base, icon: "•", text: event.action.replaceAll("_", " ") };
   }
