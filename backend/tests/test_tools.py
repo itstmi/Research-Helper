@@ -135,3 +135,22 @@ def test_read_paper_explains_origin(tmp_path):
     paper = tools["read_paper"](case)
     assert paper["origin"] == "marked"
     assert "Do not close" in paper["origin_meaning"]
+
+
+def test_contact_must_appear_in_one_of_the_paper_sources(tmp_path):
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("a@b.pk", "A")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/econ")
+    paper = {"title": "Zinc", "journal": "J", "year": 2025, "text": "full text without emails",
+             "source_url": "https://core.ac.uk/works/1", "statement": None, "authors": [],
+             "sources": [{"name": "CORE", "url": "https://core.ac.uk/works/1", "text": "full text without emails"},
+                         {"name": "PubMed", "url": "https://pubmed.ncbi.nlm.nih.gov/1/",
+                          "text": "Bilal Ahmed: Uni. Electronic address: bilal@uni.edu.pk"}]}
+    ctx = Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f", sources=lambda doi: paper, sandbox=False)
+    t = {f.__name__: f for group in build_tools(ctx).values() for f in group}
+    assert "error" in t["record_contact"](case, "made.up@uni.edu.pk", "corresponding", "B", "paper")
+    assert t["record_contact"](case, "bilal@uni.edu.pk", "corresponding", "Bilal Ahmed", "paper")["ok"]
+    assert db.list_contacts(case)[0]["source_url"] == "https://pubmed.ncbi.nlm.nih.gov/1/"
+    view = t["read_paper"](case)
+    assert view["lines_with_emails"] == ["[PubMed] Bilal Ahmed: Uni. Electronic address: bilal@uni.edu.pk"]
+    assert "text" not in view["sources"][0]

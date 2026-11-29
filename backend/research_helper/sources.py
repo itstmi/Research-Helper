@@ -6,6 +6,10 @@ import httpx
 OPENALEX_URL = "https://api.openalex.org"
 EUROPE_PMC_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 PMC_OAI_URL = "https://www.ncbi.nlm.nih.gov/pmc/oai/oai.cgi"
+CROSSREF_URL = "https://api.crossref.org"
+UNPAYWALL_URL = "https://api.unpaywall.org/v2"
+CORE_URL = "https://api.core.ac.uk/v3"
+EUTILS_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 
 UPON_REQUEST_PATTERNS = [
@@ -95,6 +99,7 @@ def summarise_work(work):
         "oa_url": (work.get("open_access") or {}).get("oa_url"),
         "authors": [
             {
+                "openalex_id": (a.get("author") or {}).get("id"),
                 "name": (a.get("author") or {}).get("display_name"),
                 "orcid": (a.get("author") or {}).get("orcid"),
                 "position": a.get("author_position"),
@@ -221,12 +226,117 @@ def email_in_source(email, source_text):
     return email.lower() in found
 
 
-class LivePapers:
-    """Paper text and metadata for live reviews, cached so the agents can read a paper many times."""
+class Crossref:
+    """Backup for paper details when OpenAlex has no record. Never gives emails or full text."""
 
-    def __init__(self, openalex, europe_pmc=None):
+    def __init__(self, mailto, client=None):
+        self.mailto = mailto
+        self.client = client or httpx.Client(timeout=TIMEOUT)
+
+    def get_work(self, doi):
+        path = f"/works/{normalise_doi(doi)}"
+        params = {"mailto": self.mailto} if self.mailto else {}
+        response = self.client.get(f"{CROSSREF_URL}{path}", params=params)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        item = response.json().get("message") or {}
+        year = ((item.get("issued") or {}).get("date-parts") or [[None]])[0][0]
+        authors = []
+        for a in item.get("author") or []:
+            name = " ".join(p for p in (a.get("given"), a.get("family")) if p) or a.get("name")
+            authors.append({"openalex_id": None, "name": name, "orcid": a.get("ORCID"), "position": a.get("sequence"),
+                            "is_corresponding": False,
+                            "institutions": [x.get("name") for x in a.get("affiliation") or [] if x.get("name")]})
+        return {"openalex_id": None, "doi": normalise_doi(doi), "title": (item.get("title") or [None])[0],
+                "year": year, "pmcid": None, "journal": (item.get("container-title") or [None])[0],
+                "is_oa": None, "oa_url": None, "authors": authors, "source_url": f"{CROSSREF_URL}{path}"}
+
+
+class Unpaywall:
+    """Legal free copies of a paper, from publishers and repositories, in every field."""
+
+    def __init__(self, email, client=None):
+        self.email = email
+        self.client = client or httpx.Client(timeout=TIMEOUT)
+
+    def pdf_links(self, doi):
+        response = self.client.get(f"{UNPAYWALL_URL}/{normalise_doi(doi)}", params={"email": self.email})
+        if response.status_code == 404:
+            return []
+        response.raise_for_status()
+        data = response.json()
+        locations = [data.get("best_oa_location")] + list(data.get("oa_locations") or [])
+        links = []
+        for loc in locations:
+            if loc and loc.get("url_for_pdf") and loc["url_for_pdf"] not in links:
+                links.append(loc["url_for_pdf"])
+        return links
+
+
+class Core:
+    """Full text harvested from university and subject repositories, in every field."""
+
+    def __init__(self, api_key=None, client=None):
+        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+    def full_text(self, doi):
+        doi = normalise_doi(doi)
+        response = self.client.get(f"{CORE_URL}/search/works", headers=self.headers,
+                                   params={"q": f'doi:"{doi}"', "limit": 5})
+        if response.status_code in (404, 429):
+            return None
+        response.raise_for_status()
+        for work in response.json().get("results") or []:
+            if normalise_doi(work.get("doi") or "") == doi and (work.get("fullText") or "").strip():
+                url = (work.get("links") or [{}])[0].get("url") if work.get("links") else None
+                return {"text": work["fullText"], "url": url or f"https://core.ac.uk/works/{work.get('id')}"}
+        return None
+
+
+class PubMed:
+    """PubMed records often keep author emails in the affiliation, even for paywalled papers."""
+
+    def __init__(self, email, client=None):
+        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.params = {"tool": "research_helper", "email": email} if email else {}
+
+    def affiliations(self, doi):
+        found = self.client.get(f"{EUTILS_URL}/esearch.fcgi", params=self.params | {
+            "db": "pubmed", "term": f"{normalise_doi(doi)}[doi]", "retmode": "json"})
+        found.raise_for_status()
+        ids = (found.json().get("esearchresult") or {}).get("idlist") or []
+        if len(ids) != 1:
+            return None
+        record = self.client.get(f"{EUTILS_URL}/efetch.fcgi", params=self.params | {
+            "db": "pubmed", "id": ids[0], "retmode": "xml"})
+        record.raise_for_status()
+        root = ET.fromstring(record.text)
+        lines = []
+        for author in root.iter("Author"):
+            name = " ".join(_text(n) for n in (author.find("ForeName"), author.find("LastName")) if n is not None)
+            for aff in author.iter("Affiliation"):
+                lines.append(f"{name}: {_text(aff)}")
+        return {"text": "\n".join(lines), "url": f"https://pubmed.ncbi.nlm.nih.gov/{ids[0]}/"}
+
+
+class LivePapers:
+    """Builds one common paper record from every source we have, so the agents see the same shape
+    whatever the field. Each text keeps the address it came from, so a saved email can be traced."""
+
+    def __init__(self, openalex, europe_pmc=None, crossref=None, unpaywall=None, core=None, pubmed=None,
+                 download=None, pdf_text=None):
         self.openalex = openalex
         self.europe_pmc = europe_pmc or EuropePMC()
+        self.crossref = crossref
+        self.unpaywall = unpaywall
+        self.core = core
+        self.pubmed = pubmed
+        if download is None or pdf_text is None:
+            from research_helper import fetch
+            download, pdf_text = download or fetch.download, pdf_text or fetch.pdf_text
+        self.download, self.pdf_text = download, pdf_text
         self.cache = {}
 
     def __call__(self, doi):
@@ -238,29 +348,107 @@ class LivePapers:
             self.cache[doi] = paper
         return self.cache[doi]
 
-    def _load(self, doi):
+    def _metadata(self, doi, tried):
         try:
-            work = self.openalex.get_work(doi)
-        except httpx.HTTPError:
+            return self.openalex.get_work(doi)
+        except httpx.HTTPError as error:
+            tried.append({"source": "OpenAlex", "result": type(error).__name__})
+        if self.crossref:
+            try:
+                work = self.crossref.get_work(doi)
+                if work:
+                    return work
+                tried.append({"source": "Crossref", "result": "no record"})
+            except httpx.HTTPError as error:
+                tried.append({"source": "Crossref", "result": type(error).__name__})
+        return None
+
+    def _load(self, doi):
+        tried = []
+        work = self._metadata(doi, tried)
+        if work is None:
             return None
         paper = {
             "title": work["title"], "journal": work["journal"], "year": work["year"],
-            "authors": [{"name": a["name"], "corresponding": a["is_corresponding"]} for a in work["authors"]],
+            "authors": [{"name": a["name"], "corresponding": a["is_corresponding"], "orcid": a.get("orcid"),
+                         "openalex_id": a.get("openalex_id"), "institutions": a.get("institutions") or []}
+                        for a in work["authors"]],
             "reported": {}, "source_url": work["source_url"], "text": work["title"] or "", "statement": None,
-            "full_text_found": False,
+            "full_text_found": False, "full_text_source": None, "is_oa": work.get("is_oa"),
+            "sources": [], "tried": tried,
         }
+        self._from_pmc(doi, work, paper)
+        if not paper["full_text_found"] and self.core:
+            self._from_core(doi, paper)
+        if not paper["full_text_found"] and self.unpaywall:
+            self._from_pdf(doi, work, paper)
+        if self.pubmed:
+            try:
+                found = self.pubmed.affiliations(doi)
+            except (httpx.HTTPError, ET.ParseError, ValueError) as error:
+                found = None
+                tried.append({"source": "PubMed", "result": type(error).__name__})
+            if found and found["text"]:
+                paper["sources"].append({"name": "PubMed", "url": found["url"], "text": found["text"]})
+                tried.append({"source": "PubMed", "result": "author affiliations"})
+        if paper["full_text_found"]:
+            paper["statement"] = paper["statement"] or find_upon_request(paper["text"])
+        return paper
+
+    def _use(self, paper, name, url, text, statement=None):
+        paper["sources"].insert(0, {"name": name, "url": url, "text": text})
+        paper.update(text=text, source_url=url, full_text_found=True, full_text_source=name, statement=statement)
+        paper["tried"].append({"source": name, "result": "full text"})
+
+    def _from_pmc(self, doi, work, paper):
         try:
             pmcid = work["pmcid"] or self.europe_pmc.find_pmcid(doi)
             xml = self.europe_pmc.full_text_xml(pmcid) if pmcid else None
-        except httpx.HTTPError:
-            xml = None
+        except httpx.HTTPError as error:
+            paper["tried"].append({"source": "Europe PMC", "result": type(error).__name__})
+            return
+        if not xml:
+            paper["tried"].append({"source": "Europe PMC", "result": "no full text"})
+            return
         try:
-            parsed = parse_jats(xml) if xml else None
+            parsed = parse_jats(xml)
         except ET.ParseError:
-            parsed = None
-        if parsed:
-            paper["text"] = parsed["full_text"]
-            paper["statement"] = " ".join(parsed["data_statements"]) or find_upon_request(parsed["full_text"])
-            paper["source_url"] = f"https://europepmc.org/article/PMC/{pmcid.removeprefix('PMC')}"
-            paper["full_text_found"] = True
-        return paper
+            paper["tried"].append({"source": "Europe PMC", "result": "unreadable XML"})
+            return
+        url = f"https://europepmc.org/article/PMC/{pmcid.upper().removeprefix('PMC')}"
+        self._use(paper, "Europe PMC", url, parsed["full_text"], " ".join(parsed["data_statements"]) or None)
+
+    def _from_core(self, doi, paper):
+        try:
+            found = self.core.full_text(doi)
+        except (httpx.HTTPError, ValueError) as error:
+            paper["tried"].append({"source": "CORE", "result": type(error).__name__})
+            return
+        if not found:
+            paper["tried"].append({"source": "CORE", "result": "no full text"})
+            return
+        self._use(paper, "CORE", found["url"], found["text"])
+
+    def _from_pdf(self, doi, work, paper):
+        from research_helper.fetch import FetchError
+        try:
+            links = self.unpaywall.pdf_links(doi)
+        except (httpx.HTTPError, ValueError) as error:
+            paper["tried"].append({"source": "Unpaywall", "result": type(error).__name__})
+            return
+        if work.get("oa_url") and work["oa_url"].lower().endswith(".pdf") and work["oa_url"] not in links:
+            links.append(work["oa_url"])
+        if not links:
+            paper["tried"].append({"source": "Unpaywall", "result": "no free copy"})
+            return
+        for link in links[:3]:
+            try:
+                final_url, _, data = self.download(link)
+                text = self.pdf_text(data)
+            except FetchError as error:
+                paper["tried"].append({"source": "Unpaywall PDF", "result": str(error)})
+                continue
+            if len(text.strip()) > 500:
+                self._use(paper, "Open access PDF", final_url, text)
+                return
+            paper["tried"].append({"source": "Unpaywall PDF", "result": "PDF had no readable text"})

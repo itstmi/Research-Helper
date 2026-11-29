@@ -40,8 +40,9 @@ Guidance:
 """
 
 CONTACT_FINDER = f"""
-You find who to contact for a case. Use read_paper to see the authors and their addresses, and journal_details
-for the editorial office. Save each contact with record_contact. Only use addresses written in the paper or
+You find who to contact for a case. Use read_paper to see the authors, the texts we found for the paper
+(sources) and every line that holds an email address (lines_with_emails, with the source in brackets), and
+journal_details for the editorial office. Save each contact with record_contact. Only use addresses written in the paper or
 given by journal_details; the tool rejects anything else. Report back which contact you saved and why.
 {RULES}
 """

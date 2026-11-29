@@ -84,3 +84,68 @@ def test_parse_jats_inside_namespaced_oai_record():
     parsed = parse_jats(wrapped)
     assert parsed["corresponding_emails"] == ["s.khan@aku.edu"]
     assert parsed["data_statements"]
+
+
+class FakeOpenAlex:
+    def get_work(self, doi):
+        return {"title": "Zinc and pneumonia", "journal": "J Econ", "year": 2025, "pmcid": None,
+                "is_oa": True, "oa_url": None, "source_url": "https://api.openalex.org/works/doi:" + doi,
+                "authors": [{"name": "Bilal Ahmed", "is_corresponding": True, "orcid": None,
+                             "openalex_id": "https://openalex.org/A1", "institutions": ["Uni"]}]}
+
+
+class NoPMC:
+    def find_pmcid(self, doi):
+        return None
+
+
+class FakeCore:
+    def __init__(self, text):
+        self.text = text
+
+    def full_text(self, doi):
+        return {"text": self.text, "url": "https://core.ac.uk/works/1"} if self.text else None
+
+
+class FakeUnpaywall:
+    def pdf_links(self, doi):
+        return ["https://repo.example.edu/paper.pdf"]
+
+
+class FakePubMed:
+    def affiliations(self, doi):
+        return {"text": "Bilal Ahmed: Uni, Karachi. Electronic address: bilal@uni.edu.pk", "url": "https://pubmed.ncbi.nlm.nih.gov/1/"}
+
+
+def test_live_papers_uses_core_then_pdf_and_keeps_every_source():
+    from research_helper.sources import LivePapers
+    body = "Correspondence: bilal@uni.edu.pk " + "x " * 300 + "Data are available from the corresponding author on reasonable request."
+    papers = LivePapers(FakeOpenAlex(), europe_pmc=NoPMC(), core=FakeCore(body), pubmed=FakePubMed(),
+                        download=lambda url: None, pdf_text=lambda data: "")
+    paper = papers("10.1/econ")
+    assert paper["full_text_source"] == "CORE"
+    assert paper["statement"] and "reasonable request" in paper["statement"]
+    assert [s["name"] for s in paper["sources"]] == ["CORE", "PubMed"]
+
+    pdf_text = "Corresponding author bilal@uni.edu.pk " + "y " * 400
+    papers = LivePapers(FakeOpenAlex(), europe_pmc=NoPMC(), core=FakeCore(None), unpaywall=FakeUnpaywall(),
+                        download=lambda url: (url, "application/pdf", b"%PDF-1.7"), pdf_text=lambda data: pdf_text)
+    paper = papers("10.1/econ2")
+    assert paper["full_text_source"] == "Open access PDF"
+    assert paper["source_url"] == "https://repo.example.edu/paper.pdf"
+    assert {"source": "CORE", "result": "no full text"} in paper["tried"]
+
+
+def test_private_addresses_are_never_fetched():
+    from research_helper.fetch import public_host
+    assert not public_host("http://127.0.0.1/admin")
+    assert not public_host("http://169.254.169.254/latest")
+    assert not public_host("file:///etc/passwd")
+    assert not public_host("ftp://example.org/x.pdf")
+
+
+def test_pdf_text_refuses_non_pdf():
+    import pytest as _pytest
+    from research_helper.fetch import FetchError, pdf_text
+    with _pytest.raises(FetchError):
+        pdf_text(b"<html>not a pdf</html>")

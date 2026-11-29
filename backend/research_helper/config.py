@@ -37,6 +37,10 @@ SCHEDULER_SECONDS = int(os.environ.get("SCHEDULER_SECONDS", "60"))
 AGENT_PARALLEL = int(os.environ.get("AGENT_PARALLEL", "4"))
 
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+# Sent to Crossref, Unpaywall and NCBI so they can reach us about our requests (Unpaywall needs it).
+CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "")
+# Optional: CORE works without a key at lower limits.
+CORE_API_KEY = os.environ.get("CORE_API_KEY", "")
 # Signup protection: the access code and the Turnstile secret stay on the server only.
 SIGNUP_CODE = os.environ.get("SIGNUP_CODE", "")
 TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")

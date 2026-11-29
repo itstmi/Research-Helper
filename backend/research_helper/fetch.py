@@ -1,0 +1,82 @@
+"""Downloads from addresses we did not choose ourselves (open access PDF links).
+
+Only public http(s) hosts, a size cap, a timeout and every redirect checked again,
+so a link can never make the server call itself or the local network.
+"""
+import ipaddress
+import socket
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+
+MAX_BYTES = 25 * 1024 * 1024
+MAX_REDIRECTS = 5
+TIMEOUT = httpx.Timeout(60.0, connect=15.0)
+HEADERS = {"User-Agent": "ResearchHelper/1.0 (systematic review data requests)"}
+
+
+class FetchError(Exception):
+    pass
+
+
+def public_host(url):
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    try:
+        infos = socket.getaddrinfo(parts.hostname, parts.port or (443 if parts.scheme == "https" else 80))
+    except socket.gaierror:
+        return False
+    for info in infos:
+        address = ipaddress.ip_address(info[4][0])
+        if not address.is_global:
+            return False
+    return True
+
+
+def download(url, client=None, max_bytes=MAX_BYTES):
+    """Return (final_url, content_type, bytes). Raises FetchError for anything unsafe or too big."""
+    own = client is None
+    client = client or httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=False)
+    try:
+        for _ in range(MAX_REDIRECTS + 1):
+            if not public_host(url):
+                raise FetchError("Address is not a public web address")
+            with client.stream("GET", url) as response:
+                if response.is_redirect:
+                    url = urljoin(url, response.headers.get("location", ""))
+                    continue
+                if response.status_code != 200:
+                    raise FetchError(f"Status {response.status_code}")
+                declared = int(response.headers.get("content-length") or 0)
+                if declared > max_bytes:
+                    raise FetchError("File is too large")
+                body = bytearray()
+                for chunk in response.iter_bytes():
+                    body.extend(chunk)
+                    if len(body) > max_bytes:
+                        raise FetchError("File is too large")
+                return url, response.headers.get("content-type", ""), bytes(body)
+        raise FetchError("Too many redirects")
+    except httpx.HTTPError as error:
+        raise FetchError(type(error).__name__) from error
+    finally:
+        if own:
+            client.close()
+
+
+def pdf_text(data, max_pages=40):
+    """Plain text of a PDF. Only reads; never runs anything inside the file."""
+    if not data.startswith(b"%PDF"):
+        raise FetchError("Not a PDF")
+    from io import BytesIO
+
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    try:
+        reader = PdfReader(BytesIO(data))
+        pages = reader.pages[:max_pages]
+        return "\n".join((page.extract_text() or "") for page in pages)
+    except (PdfReadError, ValueError, KeyError, TypeError) as error:
+        raise FetchError("Could not read the PDF") from error

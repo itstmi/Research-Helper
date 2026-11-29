@@ -50,6 +50,23 @@ def _paper(ctx, case):
     return ctx.sources(case["doi"])
 
 
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def email_snippets(text, width=120):
+    """Each email in a text with the words around it, so a long text with no line breaks stays readable."""
+    snippets = []
+    for match in EMAIL_RE.finditer(text or ""):
+        start, end = max(0, match.start() - width), min(len(text), match.end() + 40)
+        snippets.append(" ".join(text[start:end].split()))
+    return snippets
+
+
+def _sources(paper):
+    """Every text we hold for a paper, each with the address it came from."""
+    return paper.get("sources") or [{"name": "paper", "url": paper["source_url"], "text": paper["text"]}]
+
+
 def build_tools(ctx):
     db = ctx.db
 
@@ -88,8 +105,12 @@ def build_tools(ctx):
         found = find_upon_request(paper.get("statement") or paper["text"])
         if case["statement"] is None:
             db.update_case(case_id, title=paper["title"], statement=found)
-        return paper | {"upon_request_sentence": found, "origin": case["origin"],
-                        "origin_meaning": ORIGIN_MEANING.get(case["origin"], "")}
+        view = {k: v for k, v in paper.items() if k != "sources"}
+        view["sources"] = [{"name": src["name"], "url": src["url"]} for src in _sources(paper)]
+        view["lines_with_emails"] = [f"[{src['name']}] {snippet}" for src in _sources(paper)
+                                     for snippet in email_snippets(src["text"])][:40]
+        return view | {"upon_request_sentence": found, "origin": case["origin"],
+                       "origin_meaning": ORIGIN_MEANING.get(case["origin"], "")}
 
     # Orchestrator
 
@@ -132,7 +153,9 @@ def build_tools(ctx):
             editor = sandbox_data.EDITORS.get(paper["journal"]) if ctx.sandbox else None
             source_text, source_url = (editor or ""), f"journal://{paper['journal']}"
         else:
-            source_text, source_url = paper["text"], paper["source_url"]
+            # The address must be written in one of the texts we fetched; the matching one is kept as evidence.
+            match = next((src for src in _sources(paper) if email_in_source(email, src["text"])), None)
+            source_text, source_url = (match["text"], match["url"]) if match else ("", paper["source_url"])
         if role not in {"corresponding", "coauthor", "editor"}:
             return {"error": "role must be corresponding, coauthor or editor"}
         if not email_in_source(email, source_text):
@@ -141,7 +164,7 @@ def build_tools(ctx):
         existing = [c for c in db.list_contacts(case_id) if c["email"] == email.lower()]
         if existing:
             return {"ok": True, "contact_id": existing[0]["id"], "note": "already saved"}
-        excerpt = next((line for line in source_text.splitlines() if email.lower() in line.lower()), email)
+        excerpt = next((snip for snip in email_snippets(source_text) if email.lower() in snip.lower()), email)
         contact_id = db.add_contact(case_id, email, role, source_url, excerpt, name=name, verified=True)
         log(case_id, "contact_finder", "contact_saved", {"email": email, "role": role, "evidence": excerpt, "source": source_url})
         return {"ok": True, "contact_id": contact_id}

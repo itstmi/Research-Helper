@@ -44,6 +44,21 @@ Each case keeps its origin (topic, dois, marked) and the agents read it with the
 
 All research fields are in scope.
 
+## Paper sources
+
+Every source is turned into one paper record (title, authors, full text, data statement, and a list of the texts we fetched, each with its address), so the agents see the same shape whatever the field.
+
+| Source | Gives | Fields |
+|---|---|---|
+| OpenAlex | Paper details, corresponding author flag, topic search | All |
+| Crossref | Paper details when OpenAlex has no record | All |
+| Europe PMC / PMC | Full text XML with the corresponding email | Biomedical open access |
+| CORE | Full text from university and subject repositories | All |
+| Unpaywall | Links to legal free PDFs; the PDF is downloaded safely (public hosts only, 25 MB cap, every redirect checked) and read as text | All |
+| PubMed | Author affiliations, which often hold an email even for paywalled papers | Biomedical |
+
+Full text is tried in that order (Europe PMC, CORE, PDF) and stops at the first that works. Every attempt and its result is kept with the paper. A contact is only saved when its address appears in one of these texts, and the matching address is kept as evidence.
+
 ## Storage
 
 SQLite on the backend server, behind its own module so it can be swapped later.
