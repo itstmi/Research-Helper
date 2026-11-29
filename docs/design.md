@@ -55,9 +55,10 @@ Every source is turned into one paper record (title, authors, full text, data st
 | Europe PMC / PMC | Full text XML with the corresponding email | Biomedical open access |
 | CORE | Full text from university and subject repositories | All |
 | Unpaywall and CORE discover | Links to legal free PDFs; the PDF is downloaded safely (public hosts only, 25 MB cap, every redirect checked) and read as text | All |
+| OpenAlex copy | OpenAlex's own parsed copy (TEI XML) of 50M+ open access papers, also when the publisher blocks downloads. Paid from the daily OpenAlex budget, so tried last | All |
 | PubMed | Author affiliations, which often hold an email even for paywalled papers | Biomedical |
 
-Full text is tried in that order (Europe PMC, CORE, PDF) and stops at the first that works. Every attempt and its result is kept with the paper. A contact is only saved when its address appears in one of these texts, and the matching address is kept as evidence.
+Full text is tried in that order (Europe PMC, CORE, free PDF, OpenAlex copy) and stops at the first that works. The data availability statement is read from the XML section, or from the text under its heading in PDFs and repository text. Every attempt and its result is kept with the paper. A contact is only saved when its address appears in one of these texts, and the matching address is kept as evidence.
 
 ## Storage
 

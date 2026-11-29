@@ -217,6 +217,29 @@ def parse_jats(xml_text):
     }
 
 
+_STATEMENT_RE = re.compile(
+    r"(data\s+availability(?:\s+statement)?|availability\s+of\s+data(?:\s+and\s+materials?)?|data\s+sharing(?:\s+statement)?"
+    r"|data\s+access(?:ibility)?\s+statement)\s*[:.\n]?\s*(.{20,600}?)(?=\n\s*\n|\b(?:acknowledg|funding|conflicts?\s+of|"
+    r"competing\s+interests|author\s+contributions|references|ethics)\b|$)",
+    re.IGNORECASE | re.DOTALL)
+
+
+def find_data_statement(text):
+    """The data availability statement in plain text (PDFs, repository text), if the paper has one."""
+    for match in _STATEMENT_RE.finditer(text or ""):
+        body = " ".join(match.group(2).split())
+        if len(body) >= 20:
+            return f"{match.group(1).strip()}: {body}"
+    return None
+
+
+def parse_tei(xml_text):
+    """Plain text of a TEI XML file (OpenAlex's parsed copy of a PDF)."""
+    root = ET.fromstring(xml_text)
+    return "\n".join(" ".join("".join(node.itertext()).split()) for node in root.iter()
+                     if isinstance(node.tag, str) and node.tag.split("}")[-1] in ("titleStmt", "author", "p", "head", "note", "email"))
+
+
 def find_upon_request(text):
     match = _UPON_REQUEST_RE.search(text or "")
     if not match:
@@ -401,6 +424,8 @@ class LivePapers:
             self._from_core(doi, paper)
         if not paper["full_text_found"] and (self.unpaywall or self.core):
             self._from_pdf(doi, work, paper)
+        if not paper["full_text_found"] and work.get("openalex_id"):
+            self._from_openalex_copy(work, paper)
         if self.pubmed:
             try:
                 found = self.pubmed.affiliations(doi)
@@ -411,7 +436,7 @@ class LivePapers:
                 paper["sources"].append({"name": "PubMed", "url": found["url"], "text": found["text"]})
                 tried.append({"source": "PubMed", "result": "author affiliations"})
         if paper["full_text_found"]:
-            paper["statement"] = paper["statement"] or find_upon_request(paper["text"])
+            paper["statement"] = paper["statement"] or find_data_statement(paper["text"]) or find_upon_request(paper["text"])
         return paper
 
     def _use(self, paper, name, url, text, statement=None):
@@ -436,6 +461,24 @@ class LivePapers:
             return
         url = f"https://europepmc.org/article/PMC/{pmcid.upper().removeprefix('PMC')}"
         self._use(paper, "Europe PMC", url, parsed["full_text"], " ".join(parsed["data_statements"]) or None)
+
+    def _from_openalex_copy(self, work, paper):
+        """OpenAlex keeps its own copy of many open access papers, also when the publisher blocks downloads.
+        Each download is paid from the daily OpenAlex budget, so it is the last place we look."""
+        from research_helper.fetch import FetchError
+        work_id = work["openalex_id"].rstrip("/").rsplit("/", 1)[-1]
+        url = f"https://content.openalex.org/works/{work_id}.grobid-xml"
+        try:
+            _, _, data = self.download(f"{url}?api_key={self.openalex.api_key}")
+            text = parse_tei(data.decode("utf-8", "replace"))
+        except (FetchError, ET.ParseError) as error:
+            # The address with the key is never written anywhere; only the reason is kept.
+            paper["tried"].append({"source": "OpenAlex copy", "result": str(error) or type(error).__name__})
+            return
+        if len(text.strip()) > 500:
+            self._use(paper, "OpenAlex copy", url, text)
+        else:
+            paper["tried"].append({"source": "OpenAlex copy", "result": "no readable text"})
 
     def _from_core(self, doi, paper):
         try:

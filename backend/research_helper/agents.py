@@ -67,7 +67,10 @@ authors of these papers for their data, so only add papers that truly fit the to
 
 1. Call read_review to see the topic, how many papers the researcher wants and what is already added.
 2. Call search_papers with your own queries. Try synonyms, the main outcome and population, and later pages when
-   results are weak. Read the title and abstract of each result.
+   results are weak. Read the title and abstract of each result. The search also looks inside full texts and
+   understands quotes and AND/OR, so you can add a phrase such as AND ("upon request" OR "on request") to find
+   papers whose data statement offers data on request. Use it when the researcher's topic gives few such papers,
+   but never drop papers only because the phrase is missing: many papers are not indexed in full.
 3. Call add_paper for each paper that fits, with a one-line reason. Do not add papers only because they are open
    access, and do not add reviews or protocols when the topic needs primary studies.
 4. Stop when you reach the number wanted or when good results run out, then call finish_search with the queries

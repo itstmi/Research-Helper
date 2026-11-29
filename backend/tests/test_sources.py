@@ -184,3 +184,34 @@ def test_pdf_text_keeps_pages_that_can_be_read(monkeypatch):
     fake.PdfReader = lambda stream: types.SimpleNamespace(pages=[Page("first"), Page(None), Page("third")])
     monkeypatch.setitem(sys.modules, "pypdf", fake)
     assert pdf_text(b"%PDF-1.7") == "first\nthird"
+
+
+def test_data_statement_from_plain_text():
+    from research_helper.sources import find_data_statement
+    text = ("Results were robust.\n\nData Availability Statement: The data presented in this study are available on "
+            "request from the corresponding author due to privacy.\n\nAcknowledgments We thank the farmers.")
+    statement = find_data_statement(text)
+    assert statement.startswith("Data Availability Statement:")
+    assert "available on request" in statement and "farmers" not in statement
+    assert find_data_statement("No statement here at all.") is None
+
+
+def test_openalex_copy_url_never_keeps_the_key():
+    from research_helper.sources import LivePapers
+
+    class Key(FakeOpenAlex):
+        api_key = "SECRET"
+
+        def get_work(self, doi):
+            return super().get_work(doi) | {"openalex_id": "https://openalex.org/W123"}
+
+    tei = ("<TEI><teiHeader><titleStmt>Zinc</titleStmt></teiHeader><text><p>" + "word " * 200 +
+           "</p><p>Corresponding author: b@uni.edu.pk</p></text></TEI>").encode()
+    asked = []
+    papers = LivePapers(Key(), europe_pmc=NoPMC(), download=lambda url: (asked.append(url), (url, "", tei))[1],
+                        pdf_text=lambda data: "")
+    paper = papers("10.1/copy")
+    assert paper["full_text_source"] == "OpenAlex copy"
+    assert paper["source_url"] == "https://content.openalex.org/works/W123.grobid-xml"
+    assert "SECRET" not in str(paper)
+    assert asked == ["https://content.openalex.org/works/W123.grobid-xml?api_key=SECRET"]
