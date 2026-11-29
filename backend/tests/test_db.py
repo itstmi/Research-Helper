@@ -61,8 +61,12 @@ def test_report_boxes_always_add_up(tmp_path):
     db.add_message(unclear, "out", "Dear", status="sent", subject="s", kind="request")
     reply = db.add_message(unclear, "in", "Let me check", status="received", subject="re")
     db.update_message(reply, label="other", status="labelled")
+    public = db.add_case(review, "10.1/d")
+    db.update_case(public, data_route="found", state="closed")
+    db.add_data_link(public, "https://doi.org/10.5281/zenodo.1", "Zenodo", "data statement")
     t = prisma_report(db, review, researcher)["totals"]
-    assert t["papers"] == t["not_asked"] + t["requested"] == 3
+    assert t["papers"] == t["not_asked"] + t["requested"] == 4
+    assert t["data_public"] == 1 and t["not_asked"] == 2
     assert t["requested"] == t["replied"] + t["no_response"] == 2
     assert t["replied"] == t["data_received"] + t["partial"] + t["refused"] + t["needs_researcher"] + t["other_reply"] == 1
 

@@ -26,7 +26,7 @@ from research_helper.gmail import Gmail, GmailError
 from research_helper.llm import FallbackGemini
 from research_helper.mail import LiveMail, SandboxMail
 from research_helper.report import prisma_report
-from research_helper.sources import Core, Crossref, LivePapers, OpenAlex, PubMed, Unpaywall
+from research_helper.sources import Core, Crossref, DataCite, LivePapers, OpenAlex, PubMed, Unpaywall, WebSearch
 from research_helper.tools import DAILY_EMAIL_LIMIT, Context, approve_review, build_tools, sent_in_last_day
 
 log = logging.getLogger(__name__)
@@ -49,8 +49,9 @@ class Workspace:
         self.engine = None
         self.lock = asyncio.Lock()
 
-    def start(self, model, sources=None):
-        tools = build_tools(Context(self.db, self.mail, self.files_dir, sources=sources, sandbox=self.sandbox))
+    def start(self, model, sources=None, web_search=None):
+        tools = build_tools(Context(self.db, self.mail, self.files_dir, sources=sources, sandbox=self.sandbox,
+                                    web_search=web_search))
         self.engine = Engine(self.db, self.mail, tools, model)
 
     async def tick(self):
@@ -107,14 +108,16 @@ async def lifespan(app):
         email = config.CONTACT_EMAIL or None
         live_sources = LivePapers(
             OpenAlex(config.openalex_key()), crossref=Crossref(email), core=Core(config.CORE_API_KEY or None),
-            unpaywall=Unpaywall(email) if email else None, pubmed=PubMed(email))
+            unpaywall=Unpaywall(email) if email else None, pubmed=PubMed(email), datacite=DataCite())
         if not email:
             log.warning("CONTACT_EMAIL is missing; open access PDFs from Unpaywall are skipped")
     except RuntimeError:
         live_sources = None
         log.warning("OPENALEX_API_KEY is missing; live reviews cannot read papers")
     MODEL["llm"] = model
-    SPACES["live"].start(model, sources=live_sources)
+    # Google Search for author pages uses the first Gemini key (the paid one on this server).
+    search = WebSearch(config.gemini_keys()[0], config.GEMINI_MODEL).search
+    SPACES["live"].start(model, sources=live_sources, web_search=search)
     task = asyncio.create_task(live_scheduler())
     yield
     task.cancel()
@@ -348,6 +351,7 @@ def case_detail(case_id: int, space=Depends(workspace), researcher=Depends(curre
         "contacts": db.list_contacts(case_id),
         "messages": db.list_messages(case_id),
         "files": [{k: f[k] for k in ("id", "filename", "sha256", "size", "created_at")} for f in db.list_files(case_id)],
+        "data_links": db.list_data_links(case_id),
         "events": db.list_events(case_id=case_id),
     }
 

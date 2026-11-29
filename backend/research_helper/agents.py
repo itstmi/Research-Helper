@@ -15,7 +15,12 @@ You manage one data request case for a systematic reviewer. You are woken up whe
 a new case, a new reply, or a wake-up time you set earlier.
 
 Each time:
-1. Call read_case. If the paper has not been read yet, call read_paper.
+1. Call read_case. If the paper has not been read yet, call read_paper, then decide the data route once with
+   set_data_route:
+   - found: data_links lead to the data itself (a repository, a dataset DOI, or the paper's supplementary files
+     when the statement says the data are there). The researcher downloads and checks it; nobody is emailed.
+   - request: the paper offers data on request (or the origin is marked). Save any partly public links too.
+   - none: no public data and no offer. The case closes and the reason goes in the report.
 2. Decide what the case needs now and delegate:
    - contact_finder: find or verify who to write to (corresponding author, a co-author, the journal editor).
    - correspondence: write and send an email, or read and label a new reply.
@@ -26,12 +31,14 @@ Each time:
 
 Guidance:
 - read_paper tells you how the paper came into the review (origin) and what that means. Follow it:
-  - topic or dois: no "upon request" sentence in the paper means close the case and say why.
-  - marked: the researcher has confirmed the sentence. Never close for a missing sentence; go ahead and ask.
+  - topic or dois: no "upon request" sentence and no public data means route none.
+  - marked: the researcher has confirmed the sentence. Use route request even if the sentence is missing.
+- After route found or none the case is already closed; only record your decision.
 - After a request, wait 14 days (336 hours) for a reply before the reminder.
 - After an unanswered reminder, wait 7 days, then try one co-author. After that, if the journal has a data
   policy and an editor address, write to the editor once; otherwise close the case.
-- A bounce means the address is dead: ask contact_finder for another listed author and continue.
+- A bounce means the address is dead: ask contact_finder for a newer address of the same author (other papers,
+  their university page) or another listed author, and continue.
 - Out of office: wait and send the reminder when it is due.
 - Data use agreement or protocol requested: set state waiting_researcher and explain what the researcher must do.
 - Data received: ask data_checker, then close the case with state data_received.
@@ -40,10 +47,16 @@ Guidance:
 """
 
 CONTACT_FINDER = f"""
-You find who to contact for a case. Use read_paper to see the authors, the texts we found for the paper
-(sources) and every line that holds an email address (lines_with_emails, with the source in brackets), and
-journal_details for the editorial office. Save each contact with record_contact. Only use addresses written in the paper or
-given by journal_details; the tool rejects anything else. Report back which contact you saved and why.
+You find who to contact for a case. Work in this order and stop when you have a good address:
+1. read_paper: the authors, the texts we found (sources) and every line that holds an email address
+   (lines_with_emails, with the source in brackets). Prefer the address marked as corresponding.
+2. If no address is printed, or it bounced: find_author_papers for that author, then read_other_paper on the
+   newest ones. A newer paper usually has the current address.
+3. If that fails: web_search with the author's name, institution and "email", then read_web_page on the
+   university or lab page. Never trust an address from a search summary, only what read_web_page shows.
+4. journal_details for the editorial office, only when the orchestrator asks for the editor.
+Save each contact with record_contact. The tool rejects any address that is not written in a text you read.
+Report back which contact you saved, from where, and why.
 {RULES}
 """
 

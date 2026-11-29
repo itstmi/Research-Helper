@@ -1,5 +1,6 @@
 import re
 import xml.etree.ElementTree as ET
+from html.parser import HTMLParser
 
 import httpx
 
@@ -10,6 +11,25 @@ CROSSREF_URL = "https://api.crossref.org"
 UNPAYWALL_URL = "https://api.unpaywall.org/v2"
 CORE_URL = "https://api.core.ac.uk/v3"
 EUTILS_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+DATACITE_URL = "https://api.datacite.org"
+
+# Where research data is published. A link to one of these in a paper points at the data itself.
+DATA_HOSTS = {
+    "zenodo.org": "Zenodo", "datadryad.org": "Dryad", "figshare.com": "Figshare", "osf.io": "OSF",
+    "dataverse.harvard.edu": "Harvard Dataverse", "data.mendeley.com": "Mendeley Data", "github.com": "GitHub",
+    "icpsr.umich.edu": "ICPSR", "openicpsr.org": "openICPSR", "ukdataservice.ac.uk": "UK Data Service",
+    "pangaea.de": "PANGAEA", "kaggle.com": "Kaggle", "data.world": "data.world", "physionet.org": "PhysioNet",
+    "ncbi.nlm.nih.gov/geo": "GEO", "ebi.ac.uk/ena": "ENA", "openneuro.org": "OpenNeuro", "dataverse.nl": "DataverseNL",
+}
+DATA_DOI_PREFIXES = {
+    "10.5281": "Zenodo", "10.5061": "Dryad", "10.6084": "Figshare", "10.17605": "OSF", "10.7910": "Harvard Dataverse",
+    "10.17632": "Mendeley Data", "10.3886": "ICPSR", "10.5255": "UK Data Service", "10.1594": "PANGAEA",
+    "10.13026": "PhysioNet", "10.18112": "OpenNeuro",
+}
+_URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.IGNORECASE)
+_DOI_IN_TEXT_RE = re.compile(r"\b(10\.\d{4,9}/[^\s<>\"')\]]+)", re.IGNORECASE)
+_IN_PAPER_RE = re.compile(r"\b(supplementary|supporting\s+information|within\s+the\s+(?:paper|article|manuscript)|"
+                          r"included\s+in\s+(?:this|the)\s+(?:published\s+)?(?:article|paper))", re.IGNORECASE)
 TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 
 UPON_REQUEST_PATTERNS = [
@@ -61,6 +81,16 @@ class OpenAlex:
         # Evidence for the event log; never includes the API key.
         summary["source_url"] = f"{OPENALEX_URL}{path}"
         return summary
+
+    def author_works(self, author_id, exclude_doi, limit=5):
+        short = author_id.rstrip("/").rsplit("/", 1)[-1]
+        data = self._get("/works", {
+            "filter": f"authorships.author.id:{short},is_oa:true,has_doi:true",
+            "sort": "publication_date:desc", "per_page": limit + 1, "select": "doi,title,publication_year",
+        })
+        works = [{"doi": normalise_doi(w["doi"]), "title": w.get("title"), "year": w.get("publication_year")}
+                 for w in data.get("results", []) if w.get("doi")]
+        return [w for w in works if w["doi"] != normalise_doi(exclude_doi)][:limit]
 
     def search_works(self, topic, limit=25, page=1):
         """Articles that match a topic, with abstracts so an agent can judge relevance."""
@@ -244,6 +274,115 @@ def parse_tei(xml_text):
                      if isinstance(node.tag, str) and node.tag.split("}")[-1] in ("titleStmt", "author", "p", "head", "note", "email"))
 
 
+def data_links_in(statement, article_doi):
+    """Links to published data written in a data availability statement: repository addresses and
+    dataset DOIs, plus the article itself when the statement says the data are in it or its supplement."""
+    links, seen = [], set()
+
+    def add(url, label, source):
+        key = url.rstrip("./").lower()
+        if key not in seen:
+            seen.add(key)
+            links.append({"url": url.rstrip(".,;"), "label": label, "source": source})
+
+    text = statement or ""
+    for raw in _URL_RE.findall(text):
+        url = raw.rstrip(".,;")
+        host = url.split("//", 1)[1].lower()
+        for domain, name in DATA_HOSTS.items():
+            if host.startswith(domain) or host.startswith("www." + domain):
+                add(url, name, "data statement")
+    for raw in _DOI_IN_TEXT_RE.findall(text):
+        doi = raw.rstrip(".,;").lower()
+        name = DATA_DOI_PREFIXES.get(doi.split("/", 1)[0])
+        if name and doi != normalise_doi(article_doi):
+            add(f"https://doi.org/{doi}", name, "data statement")
+    if _IN_PAPER_RE.search(text):
+        add(f"https://doi.org/{normalise_doi(article_doi)}", "In the paper or its supplementary files", "data statement")
+    return links
+
+
+class DataCite:
+    """Datasets registered with a DOI that name the article as related (Zenodo, Dryad, Figshare and more)."""
+
+    def __init__(self, client=None):
+        self.client = client or httpx.Client(timeout=TIMEOUT)
+
+    def datasets_for(self, doi):
+        doi = normalise_doi(doi)
+        response = self.client.get(f"{DATACITE_URL}/dois", params={
+            "query": f'relatedIdentifiers.relatedIdentifier:"{doi}"', "resource-type-id": "dataset", "page[size]": 10})
+        response.raise_for_status()
+        found = []
+        for item in response.json().get("data") or []:
+            attrs = item.get("attributes") or {}
+            related = {normalise_doi(r.get("relatedIdentifier") or "") for r in attrs.get("relatedIdentifiers") or []}
+            if doi not in related:
+                continue
+            title = ((attrs.get("titles") or [{}])[0]).get("title") or "Dataset"
+            found.append({"url": f"https://doi.org/{attrs.get('doi') or item.get('id')}",
+                          "label": f"{attrs.get('publisher') or 'Dataset'}: {title}"[:160], "source": "DataCite"})
+        return found
+
+
+class _TextOnly(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts, self.skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style", "noscript", "svg"):
+            self.skip += 1
+        if tag == "a":
+            href = dict(attrs).get("href") or ""
+            if href.lower().startswith("mailto:"):
+                self.parts.append(" " + href[7:].split("?")[0] + " ")
+        if tag in ("p", "br", "li", "div", "tr", "h1", "h2", "h3", "h4"):
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style", "noscript", "svg") and self.skip:
+            self.skip -= 1
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_text(data):
+    """Visible text of a web page, with mailto addresses kept."""
+    parser = _TextOnly()
+    parser.feed(data.decode("utf-8", "replace"))
+    lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+class WebSearch:
+    """Google Search through Gemini (grounding). Returns only the pages Google found; the agents never
+    trust an address from the model's answer, they must read it on the page itself."""
+
+    def __init__(self, api_key, model):
+        self.api_key, self.model = api_key, model
+
+    async def search(self, query):
+        from google import genai
+        from google.genai import types
+
+        client = genai.Client(api_key=self.api_key)
+        response = await client.aio.models.generate_content(
+            model=self.model,
+            contents=f"Find web pages for: {query}. List the pages that answer it.",
+            config=types.GenerateContentConfig(tools=[types.Tool(google_search=types.GoogleSearch())]),
+        )
+        pages = []
+        for candidate in response.candidates or []:
+            meta = candidate.grounding_metadata
+            for chunk in (meta.grounding_chunks if meta and meta.grounding_chunks else []):
+                if chunk.web and chunk.web.uri:
+                    pages.append({"url": chunk.web.uri, "title": chunk.web.title or ""})
+        return pages
+
+
 def find_upon_request(text, in_data_statement=False):
     """A sentence offering data on request. Offers of other things (code, coefficients) do not count,
     unless the text is the paper's data availability statement, where every offer is about data."""
@@ -379,13 +518,14 @@ class LivePapers:
     whatever the field. Each text keeps the address it came from, so a saved email can be traced."""
 
     def __init__(self, openalex, europe_pmc=None, crossref=None, unpaywall=None, core=None, pubmed=None,
-                 download=None, pdf_text=None):
+                 datacite=None, download=None, pdf_text=None):
         self.openalex = openalex
         self.europe_pmc = europe_pmc or EuropePMC()
         self.crossref = crossref
         self.unpaywall = unpaywall
         self.core = core
         self.pubmed = pubmed
+        self.datacite = datacite
         if download is None or pdf_text is None:
             from research_helper import fetch
             download, pdf_text = download or fetch.download, pdf_text or fetch.pdf_text
@@ -448,7 +588,22 @@ class LivePapers:
                 tried.append({"source": "PubMed", "result": "author affiliations"})
         if paper["full_text_found"]:
             paper["statement"] = paper["statement"] or find_data_statement(paper["text"]) or find_upon_request(paper["text"])
+        paper["data_links"] = data_links_in(paper["statement"], doi)
+        if self.datacite:
+            try:
+                paper["data_links"] += [d for d in self.datacite.datasets_for(doi)
+                                        if d["url"].lower() not in {x["url"].lower() for x in paper["data_links"]}]
+            except (httpx.HTTPError, ValueError) as error:
+                tried.append({"source": "DataCite", "result": failure(error)})
+        # A link the researcher can open: the free copy we read, or the paper's own page.
+        readable = paper["full_text_found"] and paper["full_text_source"] != "OpenAlex copy"
+        paper["fulltext_url"] = paper["source_url"] if readable else (work.get("oa_url") or f"https://doi.org/{doi}")
+        paper["fulltext_is_free"] = bool(readable or work.get("oa_url"))
         return paper
+
+    def author_works(self, author_id, exclude_doi):
+        """The author's newest open access papers, where a newer email may be printed."""
+        return self.openalex.author_works(author_id, exclude_doi)
 
     def _use(self, paper, name, url, text, statement=None):
         paper["sources"].insert(0, {"name": name, "url": url, "text": text})

@@ -10,14 +10,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from research_helper import config
-from research_helper.sources import Core, Crossref, LivePapers, OpenAlex, PubMed, Unpaywall, find_upon_request
+from research_helper.sources import Core, Crossref, DataCite, LivePapers, OpenAlex, PubMed, Unpaywall, find_upon_request
 from research_helper.tools import email_snippets
 
 
 def main(dois):
     email = config.CONTACT_EMAIL or None
     papers = LivePapers(OpenAlex(config.openalex_key()), crossref=Crossref(email), core=Core(config.CORE_API_KEY or None),
-                        unpaywall=Unpaywall(email) if email else None, pubmed=PubMed(email))
+                        unpaywall=Unpaywall(email) if email else None, pubmed=PubMed(email),
+                        datacite=DataCite())
     if not email:
         print("CONTACT_EMAIL is not set, so open access PDFs are skipped.")
     for doi in dois:
@@ -36,6 +37,9 @@ def main(dois):
         print("Data statement:", (paper["statement"] or "None")[:400])
         print("Upon request sentence:", find_upon_request(paper["statement"], in_data_statement=True) if paper["statement"]
               else find_upon_request(paper["text"]))
+        print("Free full text for the researcher:", paper["fulltext_url"], "(free)" if paper["fulltext_is_free"] else "(publisher page)")
+        for link in paper["data_links"]:
+            print(f"  data link [{link['source']}]: {link['label']} {link['url']}")
         for source in paper["sources"]:
             for snippet in email_snippets(source["text"]):
                 print(f"  email [{source['name']}]: {snippet}")

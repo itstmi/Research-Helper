@@ -2,7 +2,8 @@
 
 Every address uses example.org, a domain reserved for documentation.
 Each corresponding author follows one scenario so the demo shows every
-kind of reply the agents must handle.
+kind of reply the agents must handle. Paper 9 has public data and paper 10 offers none,
+so the demo also shows the papers that need no email.
 """
 
 PAPERS = [
@@ -96,6 +97,31 @@ PAPERS = [
             {"name": "Zainab Abbas", "email": "zainab.abbas@example.org", "corresponding": True, "scenario": "ooo_then_yes"},
         ],
         "reported": {"participants": 80, "arms": 2},
+    },
+    {
+        "doi": "10.5555/sandbox.009",
+        "title": "Salt reduction counselling and blood pressure in primary care in Multan",
+        "journal": "Sandbox Public Health",
+        "year": 2025,
+        "statement": "The anonymised participant data are openly available in the Sandbox Data Repository.",
+        "authors": [
+            {"name": "Asad Raza", "email": "asad.raza@example.org", "corresponding": True, "scenario": "yes"},
+        ],
+        "reported": {"participants": 210, "arms": 2},
+        # A made-up dataset record, the way DataCite links a dataset to its article.
+        "datasets": [{"url": "https://data.example.org/sandbox-009", "label": "Sandbox Data Repository: salt reduction trial data",
+                      "source": "DataCite"}],
+    },
+    {
+        "doi": "10.5555/sandbox.010",
+        "title": "School breakfast and attention in primary pupils in Quetta",
+        "journal": "Sandbox Paediatrics",
+        "year": 2023,
+        "statement": "Not applicable.",
+        "authors": [
+            {"name": "Mehwish Kakar", "email": "mehwish.kakar@example.org", "corresponding": True, "scenario": "yes"},
+        ],
+        "reported": {"participants": 160, "arms": 2},
     },
 ]
 

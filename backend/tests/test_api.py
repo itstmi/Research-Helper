@@ -64,7 +64,8 @@ def test_sandbox_and_live_are_separate(client):
     created = client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234"})
     assert created.status_code == 200
     review_id = created.json()["id"]
-    assert len(client.get(f"/api/reviews/{review_id}/cases?mode=sandbox").json()) == 8
+    from research_helper import sandbox_data
+    assert len(client.get(f"/api/reviews/{review_id}/cases?mode=sandbox").json()) == len(sandbox_data.PAPERS)
     assert client.get("/api/reviews").json() == []
     assert client.post(f"/api/reviews/{review_id}/advance?mode=sandbox", json={"hours": 24}).status_code == 200
 

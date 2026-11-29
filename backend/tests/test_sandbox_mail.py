@@ -19,7 +19,9 @@ def setup(tmp_path):
 def test_every_sandbox_paper_has_statement_and_listed_email():
     for paper in sandbox_data.PAPERS:
         text = sandbox_data.full_text(paper)
-        assert find_upon_request(paper["statement"]), paper["doi"]
+        # Paper 9 has public data and paper 10 offers none; every other paper offers data on request.
+        if paper["doi"] not in ("10.5555/sandbox.009", "10.5555/sandbox.010"):
+            assert find_upon_request(paper["statement"], in_data_statement=True), paper["doi"]
         for author in paper["authors"]:
             assert email_in_source(author["email"], text)
 

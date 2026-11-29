@@ -154,3 +154,60 @@ def test_contact_must_appear_in_one_of_the_paper_sources(tmp_path):
     view = t["read_paper"](case)
     assert view["lines_with_emails"] == ["[PubMed] Bilal Ahmed: Uni. Electronic address: bilal@uni.edu.pk"]
     assert "text" not in view["sources"][0]
+
+
+def test_data_route_accepts_only_links_from_the_paper(tmp_path):
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("a@b.pk", "A")
+    review = db.add_review(researcher, "R")
+    public = db.add_case(review, "10.5555/sandbox.009")
+    tools = {f.__name__: f for group in build_tools(Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f")).values()
+             for f in group}
+    paper = tools["read_paper"](public)
+    links = [l["url"] for l in paper["data_links"]]
+    assert links == ["https://data.example.org/sandbox-009"]
+    assert "error" in tools["set_data_route"](public, "found", "made up", ["https://zenodo.org/record/1"])
+    assert "error" in tools["set_data_route"](public, "found", "no link", [])
+    assert tools["set_data_route"](public, "found", "repository", links)["ok"]
+    case = db.get_case(public)
+    assert (case["data_route"], case["state"], case["next_wake_at"]) == ("found", "closed", None)
+    assert db.list_data_links(public)[0]["url"] == links[0]
+
+
+def test_data_links_from_statement():
+    from research_helper.sources import data_links_in
+    statement = ("Data Availability Statement: The data are openly available in Zenodo at https://doi.org/10.5281/zenodo.123 "
+                 "and in the supplementary material.")
+    urls = [l["url"] for l in data_links_in(statement, "10.1/article")]
+    assert urls == ["https://doi.org/10.5281/zenodo.123", "https://doi.org/10.1/article"]
+    assert data_links_in("Data are available on request.", "10.1/a") == []
+
+
+def test_web_pages_and_other_papers_must_come_from_our_own_search(tmp_path):
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("a@b.pk", "A")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/econ")
+    paper = {"title": "Zinc", "journal": "J", "year": 2025, "text": "no emails here", "source_url": "https://x.org/1",
+             "statement": None, "authors": [{"name": "Bilal Ahmed", "corresponding": True, "openalex_id": "https://openalex.org/A1"}]}
+
+    class Sources:
+        def __call__(self, doi):
+            return paper
+
+        def author_works(self, author_id, exclude):
+            return [{"doi": "10.1/newer", "title": "Newer", "year": 2026}]
+
+    page = b"<html><body><p>Dr Bilal Ahmed</p><a href='mailto:bilal@uni.edu.pk'>Email</a><script>x='fake@x.org'</script></body></html>"
+    ctx = Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f", sources=Sources(), sandbox=False,
+                  download=lambda url, max_bytes=0: (url, "text/html", page))
+    t = {f.__name__: f for group in build_tools(ctx).values() for f in group}
+    assert "error" in t["read_web_page"](case, "https://uni.edu.pk/staff/bilal")
+    assert "error" in t["read_other_paper"](case, "10.1/newer")
+    assert t["find_author_papers"](case, "Bilal Ahmed")["papers"][0]["doi"] == "10.1/newer"
+    ctx.search_results[case].add("https://uni.edu.pk/staff/bilal")
+    read = t["read_web_page"](case, "https://uni.edu.pk/staff/bilal")
+    assert any("bilal@uni.edu.pk" in line for line in read["lines_with_emails"])
+    assert not any("fake@x.org" in line for line in read["lines_with_emails"])
+    saved = t["record_contact"](case, "bilal@uni.edu.pk", "corresponding", "Bilal Ahmed", "paper")
+    assert saved["ok"]
+    assert db.list_contacts(case)[0]["source_url"] == "https://uni.edu.pk/staff/bilal"

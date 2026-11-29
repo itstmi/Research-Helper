@@ -44,9 +44,22 @@ CREATE TABLE IF NOT EXISTS cases (
     step TEXT NOT NULL DEFAULT 'request',
     next_wake_at TEXT,
     origin TEXT NOT NULL DEFAULT 'dois',
+    data_route TEXT,
+    fulltext_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (review_id, doi)
+);
+
+-- Public places where a paper's data can be downloaded. The tool never opens or checks these files.
+CREATE TABLE IF NOT EXISTS data_links (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    url TEXT NOT NULL,
+    label TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE (case_id, url)
 );
 
 CREATE TABLE IF NOT EXISTS contacts (
@@ -150,6 +163,9 @@ ADDED_COLUMNS = [
     # none, searching or done; only topic reviews search.
     ("reviews", "search_state", "TEXT NOT NULL DEFAULT 'none'"),
     ("cases", "origin", "TEXT NOT NULL DEFAULT 'dois'"),
+    # found (data already public), request (ask the authors) or none (neither); set by the orchestrator.
+    ("cases", "data_route", "TEXT"),
+    ("cases", "fulltext_url", "TEXT"),
     ("events", "review_id", "INTEGER REFERENCES reviews(id)"),
 ]
 
@@ -343,7 +359,18 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    _CASE_FIELDS = {"title", "statement", "state", "step", "next_wake_at"}
+    _CASE_FIELDS = {"title", "statement", "state", "step", "next_wake_at", "data_route", "fulltext_url"}
+
+    def add_data_link(self, case_id, url, label, source):
+        with self.connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO data_links (case_id, url, label, source, created_at) VALUES (?, ?, ?, ?, ?)",
+                         (case_id, url, label, source, self._stamp()))
+
+    def list_data_links(self, case_id):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT url, label, source, created_at FROM data_links WHERE case_id = ? ORDER BY id",
+                                (case_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     def update_case(self, case_id, **fields):
         unknown = set(fields) - self._CASE_FIELDS
@@ -561,7 +588,7 @@ class Database:
         """Remove every other researcher's records. Used once when the old shared sandbox is split."""
         others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
         with self.connect() as conn:
-            for table in ("events", "sandbox_queue", "files", "messages", "contacts"):
+            for table in ("events", "sandbox_queue", "files", "messages", "contacts", "data_links"):
                 conn.execute(f"DELETE FROM {table} WHERE case_id IN ({others})", (researcher_id,))
             conn.execute(f"DELETE FROM cases WHERE id IN ({others})", (researcher_id,))
             conn.execute("DELETE FROM events WHERE review_id IN (SELECT id FROM reviews WHERE researcher_id != ?)",

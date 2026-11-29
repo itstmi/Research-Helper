@@ -3,9 +3,9 @@ import json
 import re
 from datetime import timedelta
 
-from research_helper import sandbox_data
+from research_helper import fetch, sandbox_data
 from research_helper.files import describe_table, verify_checksum
-from research_helper.sources import email_in_source, find_upon_request
+from research_helper.sources import data_links_in, email_in_source, find_upon_request, html_text
 
 STEPS = ["request", "reminder", "coauthor", "editor", "closed"]
 REMINDER_AFTER_HOURS = 14 * 24
@@ -25,13 +25,22 @@ ORIGIN_MEANING = {
 }
 
 
+DATA_ROUTES = {"found", "request", "none"}
+
+
 class Context:
-    def __init__(self, db, mail, files_dir, sources=None, sandbox=True):
+    def __init__(self, db, mail, files_dir, sources=None, sandbox=True, web_search=None, download=None):
         self.db = db
         self.mail = mail
         self.files_dir = files_dir
         self.sources = sources
         self.sandbox = sandbox
+        self.web_search = web_search  # async query -> [{url, title}], live only
+        self.download = download or fetch.download
+        # Extra texts the contact-finder read for a case (other papers, web pages). An address is only
+        # saved when it is written in the paper or in one of these.
+        self.extra = {}
+        self.search_results = {}
 
 
 def _paper(ctx, case):
@@ -44,6 +53,8 @@ def _paper(ctx, case):
             "text": sandbox_data.full_text(paper), "statement": paper["statement"],
             "authors": [{"name": a["name"], "corresponding": a["corresponding"]} for a in paper["authors"]],
             "reported": paper["reported"], "source_url": f"sandbox://{case['doi']}",
+            "data_links": data_links_in(paper["statement"], case["doi"]) + paper.get("datasets", []),
+            "fulltext_url": f"https://doi.org/{case['doi']}", "fulltext_is_free": False,
         }
     if not ctx.sources:
         return None
@@ -105,7 +116,9 @@ def build_tools(ctx):
         found = (find_upon_request(paper["statement"], in_data_statement=True) if paper.get("statement")
                  else find_upon_request(paper["text"]))
         if case["statement"] is None:
-            db.update_case(case_id, title=paper["title"], statement=found)
+            db.update_case(case_id, title=paper["title"], statement=paper.get("statement") or found)
+        if paper.get("fulltext_url") and case["fulltext_url"] is None:
+            db.update_case(case_id, fulltext_url=paper["fulltext_url"])
         view = {k: v for k, v in paper.items() if k != "sources"}
         view["sources"] = [{"name": src["name"], "url": src["url"]} for src in _sources(paper)]
         view["lines_with_emails"] = [f"[{src['name']}] {snippet}" for src in _sources(paper)
@@ -141,11 +154,105 @@ def build_tools(ctx):
         log(case_id, "orchestrator", "next_step", {"step": step, "state": state, "wake_at": wake, "reason": reason})
         return {"ok": True, "step": step, "state": state, "wake_at": wake}
 
+    def set_data_route(case_id: int, route: str, reason: str, link_urls: list[str]) -> dict:
+        """Decide how the researcher gets this paper's data. route: found (the data is already public: give the
+        links from read_paper's data_links that lead to it), request (the paper offers data on request, so ask the
+        authors), none (neither; the case closes and the reason goes in the report). Links are saved for any
+        route, so partly public data is still shown. Only links listed in data_links are accepted."""
+        case = db.get_case(case_id)
+        paper = _paper(ctx, case) if case else None
+        if not paper:
+            return {"error": "Paper not found. Read the paper first."}
+        if route not in DATA_ROUTES:
+            return {"error": f"route must be one of {sorted(DATA_ROUTES)}"}
+        offered = {link["url"].lower(): link for link in paper.get("data_links") or []}
+        unknown = [u for u in link_urls if u.lower() not in offered]
+        if unknown:
+            return {"error": "Only use links from data_links in read_paper", "not_allowed": unknown}
+        if route == "found" and not link_urls:
+            return {"error": "A found route needs at least one link to the data"}
+        for url in link_urls:
+            link = offered[url.lower()]
+            db.add_data_link(case_id, link["url"], link["label"], link["source"])
+        fields = {"data_route": route}
+        if route in ("found", "none"):
+            fields.update(state="closed", step="closed", next_wake_at=None)
+        db.update_case(case_id, **fields)
+        log(case_id, "orchestrator", "data_route", {"route": route, "reason": reason, "links": link_urls})
+        return {"ok": True, "route": route, "links_saved": len(link_urls)}
+
     # Contact-finder
 
+    def _remember(case_id, name, url, text):
+        ctx.extra.setdefault(case_id, []).append({"name": name, "url": url, "text": text})
+
+    def find_author_papers(case_id: int, author_name: str) -> dict:
+        """The author's newest open access papers (for a newer email when the paper's address bounced or none
+        was printed). Then call read_other_paper on the ones worth reading."""
+        case = db.get_case(case_id)
+        paper = _paper(ctx, case) if case else None
+        if not paper:
+            return {"error": "Paper not found"}
+        author = next((a for a in paper["authors"] if a["name"] == author_name), None)
+        if ctx.sandbox:
+            return {"papers": [], "note": "The sandbox has no other papers."}
+        if not author or not author.get("openalex_id"):
+            return {"error": "Use an author name exactly as read_paper lists it, for an author with an OpenAlex id"}
+        try:
+            works = ctx.sources.author_works(author["openalex_id"], case["doi"])
+        except Exception as error:
+            return {"error": f"Lookup failed: {type(error).__name__}"}
+        ctx.search_results.setdefault(case_id, set()).update(w["doi"] for w in works)
+        log(case_id, "contact_finder", "author_papers", {"author": author_name, "found": len(works)})
+        return {"papers": works}
+
+    def read_other_paper(case_id: int, doi: str) -> dict:
+        """Read one paper returned by find_author_papers and list every email written in it with its context."""
+        doi = doi.strip().lower()
+        if doi not in ctx.search_results.get(case_id, set()):
+            return {"error": "Only papers returned by find_author_papers for this case can be read"}
+        other = ctx.sources(doi)
+        if not other:
+            return {"error": "Could not load that paper"}
+        for src in _sources(other):
+            _remember(case_id, f"Other paper {doi} ({src['name']})", src["url"], src["text"])
+        snippets = [f"[{src['name']}] {snip}" for src in _sources(other) for snip in email_snippets(src["text"])][:30]
+        log(case_id, "contact_finder", "read_other_paper", {"doi": doi, "emails_seen": len(snippets)})
+        return {"title": other["title"], "year": other["year"], "lines_with_emails": snippets}
+
+    async def web_search(case_id: int, query: str) -> dict:
+        """Search Google for a page that shows the author's current email, such as a university staff page or
+        a lab page. Returns page addresses only; read a page with read_web_page before you trust anything."""
+        if ctx.sandbox or ctx.web_search is None:
+            return {"pages": [], "note": "Web search is not available here."}
+        try:
+            pages = await ctx.web_search(query)
+        except Exception as error:
+            return {"error": f"Search failed: {type(error).__name__}"}
+        ctx.search_results.setdefault(case_id, set()).update(p["url"] for p in pages)
+        log(case_id, "contact_finder", "web_search", {"query": query, "pages": len(pages)})
+        return {"pages": pages[:8]}
+
+    def read_web_page(case_id: int, url: str) -> dict:
+        """Open one page returned by web_search and list every email written on it with its context."""
+        from research_helper.fetch import FetchError
+
+        if url not in ctx.search_results.get(case_id, set()):
+            return {"error": "Only pages returned by web_search for this case can be read"}
+        try:
+            final_url, content_type, data = ctx.download(url, max_bytes=5 * 1024 * 1024)
+        except FetchError as error:
+            return {"error": f"Could not open the page: {error}"}
+        text = html_text(data) if "html" in content_type or data.lstrip()[:1] == b"<" else data.decode("utf-8", "replace")
+        _remember(case_id, f"Web page {final_url}", final_url, text)
+        snippets = email_snippets(text)[:30]
+        log(case_id, "contact_finder", "read_web_page", {"url": final_url, "emails_seen": len(snippets)})
+        return {"url": final_url, "lines_with_emails": snippets, "text_start": text[:1500]}
+
     def record_contact(case_id: int, email: str, role: str, name: str, source: str) -> dict:
-        """Save a contact. role: corresponding, coauthor or editor. source: 'paper' or 'journal'.
-        The address must appear word for word in that source, or it is rejected."""
+        """Save a contact. role: corresponding, coauthor or editor. source: 'paper' (the paper and every other text
+        you read for this case: other papers, web pages) or 'journal'. The address must appear word for word in
+        one of those texts, or it is rejected."""
         case = db.get_case(case_id)
         paper = _paper(ctx, case) if case else None
         if not paper:
@@ -155,7 +262,8 @@ def build_tools(ctx):
             source_text, source_url = (editor or ""), f"journal://{paper['journal']}"
         else:
             # The address must be written in one of the texts we fetched; the matching one is kept as evidence.
-            match = next((src for src in _sources(paper) if email_in_source(email, src["text"])), None)
+            texts = _sources(paper) + ctx.extra.get(case_id, [])
+            match = next((src for src in texts if email_in_source(email, src["text"])), None)
             source_text, source_url = (match["text"], match["url"]) if match else ("", paper["source_url"])
         if role not in {"corresponding", "coauthor", "editor"}:
             return {"error": "role must be corresponding, coauthor or editor"}
@@ -329,8 +437,9 @@ def build_tools(ctx):
 
     return {
         "paper_finder": [read_review, search_papers, add_paper, finish_search],
-        "orchestrator": [read_case, read_paper, record_decision, set_next_step],
-        "contact_finder": [read_case, read_paper, record_contact, journal_details],
+        "orchestrator": [read_case, read_paper, set_data_route, record_decision, set_next_step],
+        "contact_finder": [read_case, read_paper, record_contact, journal_details, find_author_papers,
+                           read_other_paper, web_search, read_web_page],
         "correspondence": [read_case, read_paper, send_email, label_reply],
         "data_checker": [read_case, read_paper, inspect_file, report_data_check],
     }

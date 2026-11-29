@@ -9,7 +9,8 @@ def prisma_report(db, review_id, researcher_id):
     rows = []
     # Every paper lands in exactly one box, so the flow always adds up:
     # papers = not asked + asked, asked = replied + no response, replied = the four reply outcomes.
-    totals = {"papers": len(cases), "not_asked": 0, "not_eligible": 0, "requested": 0, "replied": 0,
+    # Not asked = data already public + no data offered + not contacted yet.
+    totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "requested": 0, "replied": 0,
               "no_response": 0, "data_received": 0, "partial": 0, "refused": 0, "needs_researcher": 0,
               "other_reply": 0}
     substantive = lambda label: label not in ("bounce", "out_of_office")
@@ -21,10 +22,14 @@ def prisma_report(db, review_id, researcher_id):
         files = db.list_files(case["id"])
         contacts = db.list_contacts(case["id"])
 
+        links = db.list_data_links(case["id"])
         if not sent:
             totals["not_asked"] += 1
-            if case["state"] == "closed":
-                outcome = "not eligible (no 'upon request' statement)"
+            if case["data_route"] == "found":
+                outcome = "data publicly available (link given, not requested)"
+                totals["data_public"] += 1
+            elif case["state"] == "closed":
+                outcome = "not eligible (no public data and no offer on request)"
                 totals["not_eligible"] += 1
             else:
                 outcome = "not contacted yet"
@@ -60,12 +65,17 @@ def prisma_report(db, review_id, researcher_id):
             "emails_sent": [{"kind": m["kind"], "date": m["created_at"][:10]} for m in sent],
             "reply_labels": labels,
             "files": [{"name": f["filename"], "sha256": f["sha256"], "size": f["size"]} for f in files],
+            "data_links": links,
+            "data_route": case["data_route"],
+            "fulltext_url": case["fulltext_url"],
             "outcome": outcome,
         })
 
     text = (
-        f"For {totals['papers']} included studies that stated data were available on request, we contacted "
-        f"the study investigators by email to request anonymised individual participant data. "
+        f"Of {totals['papers']} included studies, data were already publicly available for {totals['data_public']} "
+        f"(links recorded, not checked by the tool) and {totals['not_eligible']} offered no data. For studies that "
+        f"stated data were available on request, we contacted the study investigators by email to request "
+        f"anonymised individual participant data. "
         f"Requests were sent for {totals['requested']} studies, with one reminder after 14 days, followed by a "
         f"co-author and, where the journal had a data sharing policy, the editorial office. "
         f"Investigators replied for {totals['replied']} studies. Complete data were received for "
