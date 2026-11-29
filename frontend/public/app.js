@@ -17,7 +17,22 @@ const STATES = {
   waiting_researcher: { text: "needs you", tone: "lamp" },
   data_received: { text: "data received", tone: "ok" },
   closed: { text: "closed", tone: "warn" },
+  reading: { text: "being read", tone: "" },
+  found: { text: "data found", tone: "ok" },
+  none: { text: "no data offered", tone: "" },
 };
+
+// Which group a paper is in: its data route once the orchestrator has read it.
+const GROUPS = [
+  ["reading", "Being read"], ["found", "Data found"], ["request", "Upon request"], ["none", "No data offered"],
+];
+function group(c) {
+  return c.data_route || "reading";
+}
+// For the coloured bar: request papers keep their request state, the others their group.
+function lane(c) {
+  return c.data_route === "request" ? c.state : group(c);
+}
 
 const sandbox = () => getMode() === "sandbox";
 const firstName = () => state.me.name.split(" ")[0];
@@ -283,7 +298,11 @@ function signupPage() { authPage("signup"); }
 
 // New review
 
-function newReviewDialog() {
+async function newReviewPage() {
+  setChrome("new");
+  const still = current();
+  const review = await loadReviews();
+  if (!still()) return;
   let kind = "topic";
   const topicFields = el("div", { class: "stack" },
     el("label", {}, "Topic of your review",
@@ -291,12 +310,14 @@ function newReviewDialog() {
     el("label", {}, "How many papers the agents should find (1 to 100)",
       el("input", { name: "paper_target", type: "number", min: 1, max: 100, value: 25 })));
   const listFields = el("div", { class: "stack" },
-    sandbox() ? null : el("label", {}, "DOIs of your papers, one per line (up to 100)",
-      el("textarea", { name: "dois", rows: 5, placeholder: "10.12669/pjms.41.4.11718" })),
+    sandbox() ? el("p", { class: "muted small" }, "The sandbox uses its own made-up papers, so there is nothing to paste.")
+      : el("label", {}, "DOIs of your papers, one per line (up to 100)",
+          el("textarea", { name: "dois", rows: 6, placeholder: "10.12669/pjms.41.4.11718" })),
     el("label", { class: "check" },
       el("input", { type: "checkbox", name: "marked" }),
       el("span", {}, "I have read these papers and each one says its data is available upon request")));
   const hint = el("p", { class: "muted small" });
+  const switcher = el("div", { class: "switcher", role: "group", "aria-label": "How you give the papers" });
   const showKind = (next) => {
     kind = next;
     topicFields.hidden = kind !== "topic";
@@ -304,24 +325,18 @@ function newReviewDialog() {
     topicFields.querySelector("textarea").required = kind === "topic";
     listFields.querySelector("textarea")?.toggleAttribute("required", kind === "list");
     hint.textContent = kind === "topic"
-      ? "The paper finder searches for papers on your topic and adds the ones that fit. The other agents then read each one and only ask authors whose paper says data is available upon request."
-      : "The agents read each paper and find who to ask. If you tick the box they trust your reading and do not look for the sentence themselves.";
+      ? "The paper finder searches for papers on your topic and adds the ones that fit. The other agents then read each one and sort it by how you can get its data"
+      : "The agents read each paper and sort it by how you can get its data. If you tick the box they trust your reading";
     for (const b of switcher.children) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
   };
-  const switcher = el("div", { class: "switcher", role: "group", "aria-label": "How you give the papers" },
+  switcher.append(
     el("button", { type: "button", "data-kind": "topic", onclick: () => showKind("topic") }, "A topic"),
     el("button", { type: "button", "data-kind": "list", onclick: () => showKind("list") }, "A list of papers"));
-  const fields = [
+  const form = el("form", { class: "stack" },
     el("label", {}, "Review title", el("input", { name: "title", required: true, minlength: 5, placeholder: "Vitamin D and treatment outcomes in pulmonary TB" })),
     el("label", {}, "PROSPERO ID", el("input", { name: "prospero_id", required: true, placeholder: "CRD420260001234", pattern: "CRD\\d{8,14}" })),
     switcher, topicFields, listFields, hint,
-  ];
-  const dialog = el("dialog", { class: "sheet", "aria-labelledby": "new-review-title" });
-  const close = () => { dialog.close(); dialog.remove(); };
-  const form = el("form", { class: "stack" }, fields,
-    el("div", { class: "row" },
-      el("button", { type: "submit" }, "Start review"),
-      el("button", { type: "button", class: "quiet", onclick: close }, "Cancel")));
+    el("div", { class: "row" }, el("button", { type: "submit" }, "Start review")));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(form, async (data) => {
@@ -332,40 +347,48 @@ function newReviewDialog() {
         body.input_kind = data.marked ? "marked" : "dois";
         if (!sandbox()) body.dois = data.dois.split(/\s+/).filter(Boolean);
       }
-      const review = await api("/api/reviews", { method: "POST", body });
-      rememberReview(review.id);
-      close();
-      if (location.hash === "#/dashboard") route(); else location.hash = "#/dashboard";
+      const created = await api("/api/reviews", { method: "POST", body });
+      rememberReview(created.id);
+      location.hash = "#/papers";
     });
   });
   showKind("topic");
-  dialog.append(
-    el("h2", { id: "new-review-title" }, sandbox() ? "New sandbox review" : "New review"),
-    el("p", { class: "muted" }, sandbox()
-      ? "Eight made-up papers and authors, each answering in a different way. Nobody real is emailed."
-      : "Give a topic or your own list of papers. The agents find who to ask and draft the first email for you to approve."),
-    form);
-  dialog.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
-  document.body.append(dialog);
-  dialog.showModal();
+  const me = state.me;
+  const side = [
+    sidePanel("What happens next",
+      el("ol", { class: "rules" },
+        el("li", {}, "The paper finder searches for papers, or the agents read your list"),
+        el("li", {}, "Each paper is sorted by how you can get its data"),
+        el("li", {}, "Public data gets a download link right away"),
+        el("li", {}, "For data on request the first email waits for you"))),
+    sidePanel("Your details in every email",
+      el("div", { class: "side-stats" }, stat(me.orcid || "not set", "ORCID"), stat(me.institution || "not set", "institution")),
+      el("p", { class: "side-note" }, "Authors see these so they know a real researcher is asking. Change them on the Account page.")),
+  ];
+  show(withSide([
+    head(sandbox() ? "New sandbox review" : "New review", sandbox()
+      ? "Ten made-up papers and authors, each one showing a different case. Nobody real is emailed"
+      : "Start from a topic or from the papers you already have", review ? reviewPicker(review) : null),
+    el("section", { class: "panel start" }, form),
+  ], side, "new"));
 }
 
 function headTools(review) {
   return el("div", { class: "head-tools" },
     review ? reviewPicker(review) : null,
-    el("button", { type: "button", class: "quiet", onclick: newReviewDialog }, "New review"));
+    el("button", { type: "button", class: "quiet", onclick: () => { location.hash = "#/new"; } }, "New review"));
 }
 
 // Dashboard
 
 function progressStrip(cases) {
-  const order = ["data_received", "waiting_researcher", "waiting_reply", "working", "new", "closed"];
-  const sorted = [...cases].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
-  const counts = order.map((s) => [s, cases.filter((c) => c.state === s).length]).filter(([, n]) => n);
+  const order = ["found", "data_received", "waiting_researcher", "waiting_reply", "working", "new", "reading", "closed", "none"];
+  const sorted = [...cases].sort((a, b) => order.indexOf(lane(a)) - order.indexOf(lane(b)));
+  const counts = order.map((s) => [s, cases.filter((c) => lane(c) === s).length]).filter(([, n]) => n);
   return el("section", { class: "strip-wrap", "aria-label": "Where every paper stands" },
     el("div", { class: "strip" }, sorted.map((c) => el("a", {
-      class: `seg s-${c.state}`, href: `#/papers/${c.id}`, title: `${c.title || c.doi}: ${STATES[c.state]?.text || c.state}`,
-      "aria-label": `${c.title || c.doi}, ${STATES[c.state]?.text || c.state}`,
+      class: `seg s-${lane(c)}`, href: `#/papers/${c.id}`, title: `${c.title || c.doi}: ${STATES[lane(c)]?.text || lane(c)}`,
+      "aria-label": `${c.title || c.doi}, ${STATES[lane(c)]?.text || lane(c)}`,
     }))),
     el("ul", { class: "legend" }, counts.map(([s, n]) => el("li", {}, el("span", { class: `dot s-${s}` }), `${n} ${STATES[s].text}`))));
 }
@@ -444,7 +467,9 @@ async function dashboardPage() {
 }
 
 function fillDashboard(slots, review, [cases, pending, feed], refresh) {
-  const count = (s) => cases.filter((c) => c.state === s).length;
+  const asked = cases.filter((c) => group(c) === "request");
+  const count = (s) => asked.filter((c) => c.state === s).length;
+  const ready = cases.filter((c) => group(c) === "found").length + count("data_received");
   const waiting = pending.emails.length;
   const recent = feed.events.filter((e) => RECENT_ACTIONS.has(e.action)).slice(-10).reverse();
   slots.sub.textContent = review
@@ -454,16 +479,16 @@ function fillDashboard(slots, review, [cases, pending, feed], refresh) {
   slots.cards.replaceChildren(
     card(waiting, waiting === 1 ? "email waits for your approval" : "emails wait for your approval", waiting ? "Read and approve" : "Nothing to approve", "#/emails", waiting > 0),
     card(count("waiting_reply"), "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
-    card(count("data_received"), "datasets received and checked", "Open the papers", "#/papers?show=data_received"),
+    card(ready, ready === 1 ? "dataset ready for you" : "datasets ready for you", "Public or received", "#/papers?show=ready", ready > 0),
     card(count("waiting_researcher"), "requests need your action", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
   slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed.clock, feed.busy, refresh) : "");
   slots.recent.replaceChildren(recent.length
     ? el("ol", { class: "timeline" }, recent.map((e) => {
         const d = describe(e);
         return el("li", {}, el("time", { datetime: e.created_at }, when(e.created_at, true)),
-          el("a", { href: `#/papers/${e.case_id}` }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
+          el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
       }))
-    : el("p", { class: "muted" }, review ? "Nothing yet. The agents are reading the papers" : "Nothing yet"));
+    : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"));
   slots.feed.replaceChildren(feed.events.length
     ? el("div", { class: "feed" }, feed.events.slice(-4).reverse().map(feedLine))
     : el("p", { class: "muted" }, "The agents are idle until there are papers to work on"));
@@ -477,42 +502,130 @@ function stepTracker(step, small = false) {
     STEPS.map(([s, label], i) => el("li", { class: i < at ? "done" : i === at ? "now" : "" }, el("span", {}, label))));
 }
 
+// The filters a link can ask for: a group, a request state inside "Upon request", or everything ready.
+function papersFilter(query) {
+  const params = new URLSearchParams(query);
+  const show = params.get("show");
+  if (show === "ready") return { ready: true };
+  if (show) return { group: "request", state: show };
+  return { group: params.get("group") };
+}
+
+function dataLinks(links) {
+  return el("ul", { class: "data-links" }, links.map((l) => el("li", {},
+    el("a", { href: l.url, target: "_blank", rel: "noopener" }, l.label),
+    el("span", { class: "faint" }, l.source === "DataCite" ? "registered dataset" : "named in the data statement"))));
+}
+
+function fullTextLink(c) {
+  return c.fulltext_url ? el("a", { class: "faint", href: c.fulltext_url, target: "_blank", rel: "noopener" }, "Free full text") : null;
+}
+
+function paperRow(c, links) {
+  const g = group(c);
+  if (g === "found") {
+    return el("li", {}, el("div", { class: "item" },
+      el("div", { class: "title" }, el("a", { href: `#/papers/${c.id}` }, el("strong", {}, c.title || c.doi)), el("span", { class: "doi" }, c.doi)),
+      el("div", { class: "found" }, links && links.length ? dataLinks(links) : el("span", { class: "faint" }, "Open the paper for the links")),
+      el("div", { class: "meta" }, pill("found"), fullTextLink(c))));
+  }
+  const status = g === "request" ? pill(c.state) : pill(g);
+  return el("li", {}, el("a", { href: `#/papers/${c.id}` },
+    el("div", { class: "title" }, el("strong", {}, c.title || "Reading the paper…"), el("span", { class: "doi" }, c.doi)),
+    g === "request" ? stepTracker(c.step, true) : el("span", { class: "faint" }, g === "none" ? "Counted in your report" : "Agents are reading it"),
+    el("div", { class: "meta" }, status,
+      g === "request" && c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null)));
+}
+
+function searchProgress(review, cases) {
+  if (!review) return null;
+  const reading = cases.filter((c) => group(c) === "reading").length;
+  const lines = [];
+  if (review.search_state === "searching") {
+    lines.push(`The paper finder is searching for papers on "${review.topic}". ${cases.length} of up to ${review.paper_target} added so far`);
+  }
+  if (reading) lines.push(`The agents are reading ${reading} ${reading === 1 ? "paper" : "papers"} and sorting them by how you can get the data`);
+  return lines.length ? el("div", { class: "notice progress", role: "status" }, lines.map((t) => el("p", {}, t))) : null;
+}
+
+async function papersData(review) {
+  if (!review) return [[], { events: [] }, {}];
+  const [cases, feed] = await Promise.all([api(`/api/reviews/${review.id}/cases`), api(`/api/reviews/${review.id}/events`)]);
+  // Public data links are listed on the page, so fetch them for the papers in that group.
+  const found = cases.filter((c) => group(c) === "found");
+  const details = await Promise.all(found.map((c) => api(`/api/cases/${c.id}`).catch(() => null)));
+  const links = Object.fromEntries(details.filter(Boolean).map((d) => [d.case.id, d.data_links]));
+  return [cases, feed, links];
+}
+
 async function papersPage(query) {
   setChrome("papers");
   const still = current();
   const review = await loadReviews();
-  const filter = new URLSearchParams(query).get("show");
-  const [all, feed] = review
-    ? await Promise.all([api(`/api/reviews/${review.id}/cases`), api(`/api/reviews/${review.id}/events`)])
-    : [[], { events: [] }];
+  const filter = papersFilter(query);
+  const data = await papersData(review);
   if (!still()) return;
-  const wakes = all.map((c) => c.next_wake_at).filter(Boolean).sort();
-  const side = [
-    sidePanel("Agents just now",
-      feed.events.length
-        ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map(feedLine))
-        : el("p", { class: "side-note" }, "Nothing has happened yet.")),
-    sidePanel("Next check",
-      wakes.length
-        ? el("p", { class: "side-big" }, when(wakes[0], true))
-        : el("p", { class: "side-note" }, "No paper is waiting on a date."),
-      el("p", { class: "side-note" }, "The orchestrator wakes each paper on its date to send a reminder or move to the next author.")),
-  ];
-  const cases = all.filter((c) => !filter || c.state === filter);
-  const chips = [[null, "All"], ["waiting_reply", "Waiting"], ["waiting_researcher", "Needs you"], ["data_received", "Data received"], ["closed", "Closed"]];
+  const slots = { progress: el("div", {}), chips: el("div", {}), list: el("div", {}), agents: el("div", {}), next: el("div", {}) };
+  const side = [sidePanel("Agents just now", slots.agents), sidePanel("Next check", slots.next,
+    el("p", { class: "side-note" }, "The orchestrator wakes each paper that is waiting for a reply on its date to send a reminder or move to the next author."))];
   show(withSide([
-    head("Papers", review ? `${review.title}: every paper and where it stands.` : "Every paper of your review and where it stands.", review ? reviewPicker(review) : null),
-    el("nav", { class: "chips", "aria-label": "Filter papers" }, chips.map(([s, label]) => el("a", {
-      href: s ? `#/papers?show=${s}` : "#/papers", class: (s || null) === filter ? "on" : "",
-    }, `${label} ${s ? all.filter((c) => c.state === s).length : all.length}`))),
-    cases.length
-      ? el("ul", { class: "papers" }, cases.map((c) => el("li", {},
-          el("a", { href: `#/papers/${c.id}` },
-            el("div", { class: "title" }, el("strong", {}, c.title || "Reading the paper…"), el("span", { class: "doi" }, c.doi)),
-            stepTracker(c.step, true),
-            el("div", { class: "meta" }, pill(c.state), c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null)))))
-      : emptyState("No papers here", review ? "Pick another filter to see the rest." : "Papers show up here once a review is started from the dashboard."),
+    head("Papers", review ? `${review.title}: every paper, sorted by how you get its data.` : "Every paper of your review, sorted by how you get its data.", review ? reviewPicker(review) : null),
+    slots.progress, slots.chips, slots.list,
   ], side, "papers"));
+
+  const fill = ([all, feed, links]) => {
+    const wakes = all.filter((c) => group(c) === "request").map((c) => c.next_wake_at).filter(Boolean).sort();
+    slots.progress.replaceChildren(searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
+    slots.agents.replaceChildren(feed.events.length
+      ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map(feedLine))
+      : el("p", { class: "side-note" }, "Nothing has happened yet."));
+    slots.next.replaceChildren(wakes.length ? el("p", { class: "side-big" }, when(wakes[0], true)) : el("p", { class: "side-note" }, "No paper is waiting on a date."));
+
+    const inGroup = (g) => all.filter((c) => group(c) === g);
+    const chip = (href, label, n, on) => el("a", { href, class: on ? "on" : "" }, `${label} ${n}`);
+    const groupChips = el("nav", { class: "chips", "aria-label": "Paper groups" },
+      chip("#/papers", "All", all.length, !filter.group && !filter.ready),
+      GROUPS.map(([g, label]) => chip(`#/papers?group=${g}`, label, inGroup(g).length, filter.group === g && !filter.state)),
+      chip("#/papers?show=ready", "Data ready", inGroup("found").length + inGroup("request").filter((c) => c.state === "data_received").length, filter.ready));
+    const asked = inGroup("request");
+    const stateChips = filter.group === "request"
+      ? el("nav", { class: "chips sub", "aria-label": "Requests by state" },
+          [["waiting_reply", "Waiting"], ["waiting_researcher", "Needs you"], ["data_received", "Data received"], ["closed", "Closed"]]
+            .map(([st, label]) => chip(`#/papers?show=${st}`, label, asked.filter((c) => c.state === st).length, filter.state === st)))
+      : null;
+    slots.chips.replaceChildren(groupChips, stateChips || "");
+
+    const list = (cases) => el("ul", { class: "papers" }, cases.map((c) => paperRow(c, links[c.id])));
+    let body;
+    if (filter.ready) {
+      const ready = [...inGroup("found"), ...asked.filter((c) => c.state === "data_received")];
+      body = ready.length ? list(ready) : emptyState("No data ready yet", "Public data shows up here as soon as a paper is read, and requested data when it arrives.");
+    } else if (filter.group) {
+      const cases = filter.state ? asked.filter((c) => c.state === filter.state) : inGroup(filter.group);
+      body = cases.length ? list(cases) : emptyState("No papers here", "Pick another group to see the rest.");
+    } else if (!all.length) {
+      body = emptyState("No papers yet", review ? "Papers show up here as the agents find and read them." : "Start a review from the New review page.");
+    } else {
+      body = GROUPS.filter(([g]) => inGroup(g).length).map(([g, label]) =>
+        el("section", { class: "paper-group" }, el("h2", {}, label, " ", el("span", { class: "faint" }, String(inGroup(g).length))), list(inGroup(g))));
+    }
+    slots.list.replaceChildren(...[body].flat());
+  };
+
+  const busy = (d) => d[0].some((c) => group(c) === "reading") || d[1].searching || d[1].busy;
+  const refresh = async () => {
+    clearTimeout(state.poll);
+    const fresh = await papersData(review).catch(() => null);
+    if (!still()) return;
+    if (fresh) {
+      state.reviews = await api("/api/reviews").catch(() => state.reviews);
+      if (!still()) return;
+      fill(fresh);
+    }
+    if (!fresh || busy(fresh)) state.poll = setTimeout(refresh, 5000);
+  };
+  fill(data);
+  if (busy(data)) state.poll = setTimeout(refresh, 5000);
 }
 
 function letter(m) {
@@ -536,14 +649,21 @@ async function paperPage(id) {
   show(
     el("p", { class: "back" }, el("a", { href: "#/papers" }, "All papers")),
     head(c.title || "Reading the paper…", null),
-    el("div", { class: "paper-meta" }, pill(c.state),
+    el("div", { class: "paper-meta" }, group(c) === "request" ? pill(c.state) : pill(group(c)),
       el("a", { href: `https://doi.org/${c.doi}`, target: "_blank", rel: "noopener" }, c.doi),
+      fullTextLink(c),
       c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null),
     c.statement ? el("blockquote", { class: "statement" }, c.statement) : null,
-    stepTracker(c.step),
+    data.data_links.length ? el("section", { class: "panel public-data" }, el("h2", {}, "Public data"),
+      el("p", { class: "muted" }, "Download it from the source and check it yourself. The tool does not open these files"),
+      dataLinks(data.data_links)) : null,
+    group(c) === "request" ? stepTracker(c.step) : null,
     el("div", { class: "detail" },
       el("section", { class: "thread", "aria-label": "Correspondence" }, el("h2", {}, "Correspondence"),
-        data.messages.length ? data.messages.map(letter) : el("p", { class: "muted" }, "No emails yet. The agents are finding who to ask.")),
+        data.messages.length ? data.messages.map(letter) : el("p", { class: "muted" }, {
+          found: "No email is needed. The data is already public.", none: "No email is sent. The paper offers no data.",
+          reading: "The agents are still reading the paper.",
+        }[group(c)] || "No emails yet. The agents are finding who to ask.")),
       el("aside", {},
         el("section", { class: "panel" }, el("h2", {}, "Who we contact"),
           data.contacts.length
@@ -630,7 +750,7 @@ async function reportPage() {
   const still = current();
   const review = await loadReviews();
   const r = review ? await api(`/api/reviews/${review.id}/report`) : {
-    totals: { papers: 0, not_asked: 0, requested: 0, replied: 0, data_received: 0, partial: 0, refused: 0, needs_researcher: 0, other_reply: 0, no_response: 0 },
+    totals: { papers: 0, not_asked: 0, data_public: 0, requested: 0, replied: 0, data_received: 0, partial: 0, refused: 0, needs_researcher: 0, other_reply: 0, no_response: 0 },
     studies: [], methods_text: "The text for your methods section is written from the record once requests have gone out.",
   };
   const feed = review ? await api(`/api/reviews/${review.id}/events`) : { events: [] };
@@ -663,7 +783,9 @@ async function reportPage() {
     head("PRISMA item 9", "Built only from the record of requests and replies, never written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
     el("section", { class: "pflow", "aria-label": "Request outcomes" },
       el("div", { class: "prow" }, box(t.papers, "papers in the review", "#/papers"),
-        box(t.not_asked, "not asked yet, or no data statement", "#/papers", "side")),
+        box(t.data_public, "data already public, not asked", "#/papers?group=found", "side good")),
+      el("div", { class: "prow" }, box(t.papers - t.data_public, "papers without public data", "#/papers"),
+        box(t.not_asked - t.data_public, "no data offered, or not asked yet", "#/papers?group=none", "side")),
       el("div", { class: "prow" }, box(t.requested, "authors were asked for their data", "#/papers"),
         box(t.no_response, "did not respond", "#/papers?show=waiting_reply", "side")),
       el("div", { class: "prow" }, box(t.replied, "authors replied", "#/papers")),
@@ -756,7 +878,7 @@ async function accountPage(query = "") {
 
 function aboutPage() {
   setChrome("about");
-  const pages = ["dashboard", "papers", "emails", "report", "account", "agents"];
+  const pages = ["dashboard", "new", "papers", "emails", "report", "account", "agents"];
   show(
     head("About Research Helper", "What it does, how it works and what every page means"),
     el("section", { class: "about-intro" },
@@ -764,7 +886,8 @@ function aboutPage() {
         el("h2", {}, "What it is"),
         el("p", {}, "Many papers say their data is available on request"),
         el("p", {}, "Asking every author, waiting, reminding and keeping track takes weeks so most review teams never do it"),
-        el("p", {}, "Research Helper does that part for you. Five AI agents find the papers, write to the authors from your own email, follow up and check the files that come back"),
+        el("p", {}, "Research Helper does that part for you. Five AI agents find the papers and sort them by how you can get the data"),
+        el("p", {}, "When the data is already public you get the link straight away. When it is offered on request the agents write to the authors from your own email, follow up and check the files that come back"),
         el("p", {}, "You keep the final say on everything")),
       el("div", { class: "panel" },
         el("h2", {}, "What it never does"),
@@ -780,11 +903,26 @@ function aboutPage() {
     el("section", { class: "spaced" },
       el("h2", {}, "Every page and word"),
       el("p", { class: "muted" }, "Open a card to read it. Each one scrolls on its own"),
-      el("div", { class: "about-cards" },
+      aboutCards([
         foldCard("about_words", "Words you will see", el("div", { class: "guide-body", tabindex: "0" },
           el("dl", {}, WORDS.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)])))),
-        pages.map((p) => foldCard(`about_${p}`, GUIDES[p].title, guideBody(GUIDES[p])))))
+        ...pages.map((p) => foldCard(`about_${p}`, GUIDES[p].title, guideBody(GUIDES[p]))),
+      ])),
   );
+}
+
+// One card open at a time. The open card takes the whole row below its neighbours, so no gap is left beside it.
+function aboutCards(cards) {
+  let opened = false;
+  for (const card of cards) {
+    if (card.open && opened) card.open = false;
+    opened = opened || card.open;
+    card.addEventListener("toggle", () => {
+      if (!card.open) return;
+      for (const other of cards) if (other !== card && other.open) other.open = false;
+    });
+  }
+  return el("div", { class: "about-cards" }, cards);
 }
 
 // Mode and router
@@ -809,6 +947,7 @@ async function route() {
       case "report": return await reportPage();
       case "account": return await accountPage(query);
       case "about": return aboutPage();
+      case "new": return await newReviewPage();
       default: return await dashboardPage();
     }
   } catch (error) {

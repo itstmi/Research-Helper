@@ -40,6 +40,19 @@ export function describe(event) {
       return { ...base, icon: "✅", text: `Finished the search with ${d.papers} papers.`, why: d.summary };
     case "search_failed":
       return { ...base, icon: "⚠️", text: "The paper search stopped.", why: d.reason };
+    case "data_route": {
+      const text = { found: "Data found in public. Links saved for you.", request: "The paper offers data on request. Asking the authors.",
+                     none: "No public data and no offer on request." }[d.route] || `Data route: ${d.route}.`;
+      return { ...base, icon: d.route === "found" ? "🗂️" : d.route === "request" ? "📨" : "➖", text, why: d.reason };
+    }
+    case "author_papers":
+      return { ...base, icon: "📚", text: `Looked up newer papers by ${d.author}: ${d.found} found.` };
+    case "read_other_paper":
+      return { ...base, icon: "📄", text: `Read ${d.doi} for a newer address.`, why: `${d.emails_seen} addresses written in it` };
+    case "web_search":
+      return { ...base, icon: "🌐", text: `Searched the web for "${d.query}".`, why: `${d.pages} pages found` };
+    case "read_web_page":
+      return { ...base, icon: "🔗", text: `Read ${d.url}.`, why: `${d.emails_seen} addresses written on it` };
     case "reply_received":
       return { ...base, icon: "📥", text: `A reply arrived for case ${event.case_id}.` };
     case "contact_saved":
@@ -70,5 +83,5 @@ export function describe(event) {
 
 // Events worth showing to the researcher in "Recent" (not every internal step).
 export const RECENT_ACTIONS = new Set([
-  "paper_added", "search_finished", "reply_received", "contact_saved", "awaiting_approval", "email_sent", "reply_labelled", "data_checked", "approved_email", "decision",
+  "paper_added", "search_finished", "data_route", "reply_received", "contact_saved", "awaiting_approval", "email_sent", "reply_labelled", "data_checked", "approved_email", "decision",
 ]);
