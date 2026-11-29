@@ -163,3 +163,24 @@ def test_pdf_text_refuses_non_pdf():
     from research_helper.fetch import FetchError, pdf_text
     with _pytest.raises(FetchError):
         pdf_text(b"<html>not a pdf</html>")
+
+
+def test_pdf_text_keeps_pages_that_can_be_read(monkeypatch):
+    import sys
+    import types
+
+    from research_helper.fetch import pdf_text
+
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_text(self):
+            if self.text is None:
+                raise RuntimeError("Reached maximum number of tokens per stream.")
+            return self.text
+
+    fake = types.ModuleType("pypdf")
+    fake.PdfReader = lambda stream: types.SimpleNamespace(pages=[Page("first"), Page(None), Page("third")])
+    monkeypatch.setitem(sys.modules, "pypdf", fake)
+    assert pdf_text(b"%PDF-1.7") == "first\nthird"

@@ -4,6 +4,7 @@ Only public http(s) hosts, a size cap, a timeout and every redirect checked agai
 so a link can never make the server call itself or the local network.
 """
 import ipaddress
+import logging
 import socket
 from urllib.parse import urljoin, urlsplit
 
@@ -72,11 +73,19 @@ def pdf_text(data, max_pages=40):
     from io import BytesIO
 
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
 
+    # pypdf warns about every font it cannot fully decode; the text is still usable.
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
     try:
         reader = PdfReader(BytesIO(data))
-        pages = reader.pages[:max_pages]
-        return "\n".join((page.extract_text() or "") for page in pages)
-    except (PdfReadError, ValueError, KeyError, TypeError) as error:
+        pages = list(reader.pages[:max_pages])
+    except Exception as error:
         raise FetchError("Could not read the PDF") from error
+    texts = []
+    for page in pages:
+        try:
+            texts.append(page.extract_text() or "")
+        except Exception:
+            # One broken or oversized page (pypdf stops at its safety limits) must not lose the rest.
+            continue
+    return "\n".join(texts)
