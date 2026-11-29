@@ -126,3 +126,24 @@ def test_gmail_routes_are_safe_without_setup(api, client):
     assert back.status_code == 303 and back.headers["location"].endswith("#/account?gmail=expired")
     assert client.post("/api/gmail/disconnect").json() == {"ok": True}
     assert client.get("/api/me").json()["email_connected"] is False
+
+
+def test_fake_or_expired_sessions_open_nothing(api, client):
+    from fastapi.testclient import TestClient
+    signup(client, "owner@uni.edu.pk")
+    review_id = client.post("/api/reviews?mode=sandbox", json={"title": "Owner review", "prospero_id": "CRD420260001234"}).json()["id"]
+    paths = ["/api/me", "/api/reviews?mode=sandbox", f"/api/reviews/{review_id}/events?mode=sandbox",
+             f"/api/reviews/{review_id}/cases?mode=sandbox"]
+
+    forged = TestClient(api.app, base_url="https://testserver", cookies={api.SESSION_COOKIE: "made-up-token-value"})
+    assert all(forged.get(p).status_code == 401 for p in paths)
+
+    researcher = api.live_db.session_researcher(api._token_hash(client.cookies[api.SESSION_COOKIE]), api.real_now().isoformat())
+    api.live_db.add_session(api._token_hash("old-token"), researcher, "2000-01-01T00:00:00+00:00")
+    expired = TestClient(api.app, base_url="https://testserver", cookies={api.SESSION_COOKIE: "old-token"})
+    assert all(expired.get(p).status_code == 401 for p in paths)
+
+    other = TestClient(api.app, base_url="https://testserver")
+    signup(other, "other@uni.edu.pk")
+    assert other.get(f"/api/reviews/{review_id}/events?mode=sandbox").status_code == 404
+    assert other.get(f"/api/reviews/{review_id}/cases?mode=sandbox").status_code == 404
