@@ -5,7 +5,7 @@ from google.adk.runners import InMemoryRunner
 from google.genai import types
 
 from research_helper import config
-from research_helper.agents import build_agents
+from research_helper.agents import build_agents, build_paper_finder
 
 log = logging.getLogger(__name__)
 APP = "research_helper"
@@ -21,14 +21,48 @@ class Engine:
         self.db = db
         self.mail = mail
         self.runner = InMemoryRunner(agent=build_agents(model, tools), app_name=APP)
+        self.finder = InMemoryRunner(agent=build_paper_finder(model, tools), app_name=APP)
         self.case_locks = {}  # one agent run per paper at a time
+        self.search_locks = {}  # one paper search per review at a time
+
+    async def search(self, review_id):
+        """Run the paper finder for a topic review until it calls finish_search."""
+        lock = self.search_locks.setdefault(review_id, asyncio.Lock())
+        if lock.locked():
+            return
+        async with lock:
+            review = self.db.get_review_by_id(review_id)
+            if not review or review["search_state"] != "searching":
+                return
+            self.db.log_event("scheduler", "search_started", {"topic": review["topic"]}, review_id=review_id)
+            session = await self.finder.session_service.create_session(app_name=APP, user_id=f"review-{review_id}")
+            message = (f"Review id {review_id}. Topic: '{review['topic']}'. "
+                       f"The researcher wants up to {review['paper_target']} papers.")
+            content = types.Content(role="user", parts=[types.Part(text=message)])
+            try:
+                async for event in self.finder.run_async(user_id=f"review-{review_id}", session_id=session.id,
+                                                         new_message=content):
+                    for call in event.get_function_calls() or []:
+                        log.info("review %s: %s called %s", review_id, event.author, call.name)
+            except Exception:
+                log.exception("Paper search for review %s failed", review_id)
+                self.db.log_event("scheduler", "search_failed", {"reason": "the paper finder stopped with an error"},
+                                  review_id=review_id)
+            if self.db.get_review_by_id(review_id)["search_state"] == "searching":
+                # The agent ended without finish_search; keep what it added and do not loop.
+                self.db.set_search_state(review_id, "done")
+                self.db.log_event("scheduler", "search_finished",
+                                  {"summary": "The paper finder stopped without a summary.",
+                                   "papers": self.db.count_cases(review_id)}, review_id=review_id)
 
     async def wake(self, case_id, reason):
         self.db.log_event("scheduler", "wake", {"reason": reason}, case_id=case_id)
         session = await self.runner.session_service.create_session(app_name=APP, user_id=f"case-{case_id}")
         researcher = self.db.get_researcher_for_case(case_id)
+        case = self.db.get_case(case_id)
         message = (
-            f"Case id {case_id}. Reason for waking: {reason}. Researcher: {researcher['name']}, "
+            f"Case id {case_id}. Paper origin: {case['origin']}. Reason for waking: {reason}. "
+            f"Researcher: {researcher['name']}, "
             f"ORCID {researcher['orcid']}, {researcher['institution']}, supervisor {researcher['supervisor']}. "
             f"Review: '{researcher['review_title']}', PROSPERO {researcher['prospero_id']}."
         )
@@ -43,10 +77,15 @@ class Engine:
         for item in await asyncio.to_thread(self.mail.fetch_new):
             self.db.update_case(item["case_id"], next_wake_at=self.db.now().isoformat(timespec="seconds"))
             self.db.log_event("mailbox", "reply_received", {"message_id": item["message_id"]}, case_id=item["case_id"])
+        searches = [self._search_one(review_id) for review_id in self.db.searching_reviews()]
         due = [c["id"] for c in self.db.due_cases()
                if c["state"] not in ("closed", "data_received", "waiting_researcher")]
-        await asyncio.gather(*(self._wake_one(case_id) for case_id in due))
+        await asyncio.gather(*searches, *(self._wake_one(case_id) for case_id in due))
         return due
+
+    async def _search_one(self, review_id):
+        async with Engine.slots:
+            await self.search(review_id)
 
     async def _wake_one(self, case_id):
         lock = self.case_locks.setdefault(case_id, asyncio.Lock())

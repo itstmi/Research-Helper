@@ -43,3 +43,26 @@ def test_four_papers_at_a_time_and_one_run_per_paper(tmp_path):
     asyncio.run(go())
     assert peak == 4
     assert sorted(seen) == sorted(set(seen)) and len(seen) == 9
+
+
+def test_search_that_ends_without_finish_is_closed(tmp_path):
+    db = Database(tmp_path / "s.db")
+    researcher = db.add_researcher("s@uni.edu.pk", "S")
+    review = db.add_review(researcher, "R", input_kind="topic", topic="zinc pneumonia", paper_target=5)
+
+    class Sessions:
+        async def create_session(self, **kwargs):
+            return type("S", (), {"id": "x"})()
+
+    class Finder:
+        session_service = Sessions()
+
+        async def run_async(self, **kwargs):
+            if False:
+                yield None
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.finder, engine.search_locks = db, Finder(), {}
+    asyncio.run(engine.search(review))
+    assert db.get_review_by_id(review)["search_state"] == "done"
+    assert [e["action"] for e in db.list_review_events(review, researcher)] == ["search_started", "search_finished"]

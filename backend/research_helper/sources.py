@@ -47,14 +47,32 @@ class OpenAlex:
         summary["source_url"] = f"{OPENALEX_URL}{path}"
         return summary
 
-    def search_works(self, topic, limit=25):
-        data = self._get("/works", {
+    def search_works(self, topic, limit=25, page=1):
+        """Articles that match a topic, with abstracts so an agent can judge relevance."""
+        path = "/works"
+        params = {
             "search": topic,
-            "filter": "type:article",
+            "filter": "type:article,has_doi:true",
             "per_page": min(limit, 100),
-            "select": "id,doi,title,publication_year,ids,authorships,primary_location,open_access",
-        })
-        return [summarise_work(w) for w in data.get("results", [])]
+            "page": page,
+            "select": "id,doi,title,publication_year,ids,authorships,primary_location,open_access,abstract_inverted_index",
+        }
+        data = self._get(path, params)
+        works = []
+        for raw in data.get("results", []):
+            work = summarise_work(raw)
+            work["abstract"] = rebuild_abstract(raw.get("abstract_inverted_index"))
+            works.append(work)
+        return {"count": (data.get("meta") or {}).get("count"), "works": works,
+                "source_url": str(httpx.URL(f"{OPENALEX_URL}{path}", params=params))}
+
+
+def rebuild_abstract(inverted):
+    """OpenAlex stores abstracts as word -> positions."""
+    if not inverted:
+        return ""
+    words = sorted((pos, word) for word, positions in inverted.items() for pos in positions)
+    return " ".join(word for _, word in words)
 
 
 def summarise_work(work):

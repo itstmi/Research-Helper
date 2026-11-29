@@ -335,6 +335,10 @@ dialog.sheet { width: min(560px, calc(100vw - 32px)); padding: 26px; border: 1px
 dialog.sheet::backdrop { background: #0a1224b3; }
 dialog.sheet h2 { font-size: 24px; margin-bottom: 6px; }
 dialog.sheet .muted { margin: 0 0 16px; font-size: 14px; }
+dialog.sheet .muted.small { margin: 0; font-size: 13px; line-height: 1.5; }
+dialog.sheet .switcher { margin: 4px 0 0; }
+label.check { display: flex; gap: 10px; align-items: flex-start; color: var(--paper); line-height: 1.4; }
+label.check input { width: 18px; height: 18px; margin: 2px 0 0; padding: 0; accent-color: var(--lamp); flex: none; }
 .mailbox h2 { font-size: 20px; margin-bottom: 6px; }
 .mail-status { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; }
 .mail-status .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); flex: none; }

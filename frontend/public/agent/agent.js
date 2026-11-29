@@ -4,6 +4,7 @@ import { getMode } from "/shared/mode.js";
 import { guideCard } from "/shared/guides.js";
 
 const AGENTS = [
+  { id: "paper_finder", icon: "📚", name: "Paper finder", job: "Finds papers that fit your topic", wide: true },
   { id: "orchestrator", icon: "🧭", name: "Orchestrator", job: "Owns each case and picks the next step" },
   { id: "contact_finder", icon: "🔎", name: "Contact finder", job: "Finds who to ask, with evidence" },
   { id: "correspondence", icon: "✉️", name: "Correspondence", job: "Writes emails and reads replies" },
@@ -21,7 +22,7 @@ let timer = null;
 function buildLamps() {
   document.getElementById("lamps").replaceChildren(...AGENTS.map((a) => {
     const count = el("span", { class: "count" }, "0");
-    const node = el("div", { class: "lamp" }, count, el("span", { class: "icon", "aria-hidden": "true" }, a.icon), el("h3", {}, a.name), el("p", {}, a.job));
+    const node = el("div", { class: a.wide ? "lamp wide" : "lamp" }, count, el("span", { class: "icon", "aria-hidden": "true" }, a.icon), el("h3", {}, a.name), el("p", {}, a.job));
     lamps[a.id].node = node;
     lamps[a.id].countNode = count;
     return node;
@@ -56,7 +57,7 @@ function addLine(event, fresh) {
   const line = el("div", { class: `line${fresh ? " fresh" : ""}`, "data-agent": event.agent },
     el("time", { datetime: event.created_at }, when(event.created_at, true)),
     el("div", {}, `${d.icon} `, el("span", { class: "who" }, d.who), d.text,
-      el("span", { class: "case" }, `case ${event.case_id}`),
+      event.case_id ? el("span", { class: "case" }, `case ${event.case_id}`) : null,
       d.why ? el("span", { class: "why" }, d.why) : null));
   line.hidden = filter !== "all" && event.agent !== filter;
   log.prepend(line);

@@ -9,6 +9,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Literal
 
 import httpx
 from argon2 import PasswordHasher
@@ -198,7 +199,12 @@ class Login(BaseModel):
 class NewReview(BaseModel):
     title: str = Field(min_length=5, max_length=200)
     prospero_id: str = Field(pattern=r"^CRD\d{8,14}$")
-    dois: list[str] = Field(default_factory=list, max_length=20)
+    # topic: agents search for papers. dois: the researcher's included papers. marked: papers the researcher
+    # has read and knows say "data available upon request".
+    input_kind: Literal["topic", "dois", "marked"] = "dois"
+    topic: str | None = Field(default=None, max_length=300)
+    paper_target: int = Field(default=25, ge=1, le=100)
+    dois: list[str] = Field(default_factory=list, max_length=100)
     papers: int = Field(default=len(sandbox_data.PAPERS), ge=1, le=len(sandbox_data.PAPERS))
 
 
@@ -295,7 +301,12 @@ def reviews(space=Depends(workspace), researcher=Depends(current_researcher)):
 
 @app.post("/api/reviews")
 async def new_review(data: NewReview, space=Depends(workspace), researcher=Depends(current_researcher)):
-    if space.sandbox:
+    papers = []
+    if data.input_kind == "topic":
+        topic = (data.topic or "").strip()
+        if len(topic) < 3:
+            raise HTTPException(400, "Write the topic of your review")
+    elif space.sandbox:
         papers = [(p["doi"], p["title"]) for p in sandbox_data.PAPERS[: data.papers]]
     else:
         dois = list(dict.fromkeys(d.strip().lower().removeprefix("https://doi.org/") for d in data.dois if d.strip()))
@@ -303,10 +314,13 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
         if bad or not dois:
             raise HTTPException(400, f"Check these DOIs: {', '.join(bad) or 'none given'}")
         papers = [(d, None) for d in dois]
-    review_id = space.db.add_review(researcher["id"], data.title, prospero_id=data.prospero_id)
+    review_id = space.db.add_review(
+        researcher["id"], data.title, prospero_id=data.prospero_id, input_kind=data.input_kind,
+        topic=data.topic.strip() if data.input_kind == "topic" else None,
+        paper_target=data.paper_target if data.input_kind == "topic" else None)
     now = space.db.now().isoformat(timespec="seconds")
     for doi, title in papers:
-        case_id = space.db.add_case(review_id, doi, title=title)
+        case_id = space.db.add_case(review_id, doi, title=title, origin=data.input_kind)
         space.db.update_case(case_id, state="working", next_wake_at=now)
     asyncio.create_task(space.tick())
     return {"id": review_id}
@@ -335,9 +349,11 @@ def case_detail(case_id: int, space=Depends(workspace), researcher=Depends(curre
 
 @app.get("/api/reviews/{review_id}/events")
 def events(review_id: int, after_id: int = 0, space=Depends(workspace), researcher=Depends(current_researcher)):
-    owned_review(space, review_id, researcher)
+    review = owned_review(space, review_id, researcher)
+    searching = review.get("search_state") == "searching"
     return {"events": space.db.list_review_events(review_id, researcher["id"], after_id),
-            "busy": space.lock.locked(), "clock": space.db.now().isoformat(timespec="seconds")}
+            "busy": space.lock.locked() or searching, "searching": searching,
+            "clock": space.db.now().isoformat(timespec="seconds")}
 
 
 @app.get("/api/reviews/{review_id}/pending")

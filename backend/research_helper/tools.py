@@ -1,4 +1,5 @@
 """Tools the agents call. Rules live here so a wrong agent decision is stopped in code."""
+import json
 import re
 from datetime import timedelta
 
@@ -14,6 +15,14 @@ REPLY_LABELS = {
     "out_of_office", "ask_other_author", "editor_reply", "other",
 }
 CASE_STATES = {"working", "waiting_reply", "waiting_researcher", "data_received", "closed"}
+ORIGIN_MEANING = {
+    "topic": "Found by the paper finder from the researcher's topic. Check the paper really says data is available "
+             "upon request before asking anyone.",
+    "dois": "Given by the researcher as an included paper. Check the paper really says data is available upon "
+            "request before asking anyone.",
+    "marked": "The researcher has read this paper and confirms it says data is available upon request. Do not close "
+              "the case because the sentence is missing from the text we could read; go ahead and ask.",
+}
 
 
 class Context:
@@ -79,7 +88,8 @@ def build_tools(ctx):
         found = find_upon_request(paper.get("statement") or paper["text"])
         if case["statement"] is None:
             db.update_case(case_id, title=paper["title"], statement=found)
-        return paper | {"upon_request_sentence": found}
+        return paper | {"upon_request_sentence": found, "origin": case["origin"],
+                        "origin_meaning": ORIGIN_MEANING.get(case["origin"], "")}
 
     # Orchestrator
 
@@ -213,7 +223,88 @@ def build_tools(ctx):
         log(case_id, "data_checker", "data_checked", {"file_id": file_id, "complete": complete, "gaps": gaps})
         return {"ok": True}
 
+    # Paper finder (topic reviews only)
+
+    def _seen(review_id):
+        return set(json.loads(db.get_setting(f"search_seen_{review_id}", "[]")))
+
+    def read_review(review_id: int) -> dict:
+        """The review's topic, how many papers the researcher wants, and the papers added so far."""
+        review = db.get_review_by_id(review_id)
+        if not review or review["input_kind"] != "topic":
+            return {"error": "Not a topic review"}
+        with db.connect() as conn:
+            added = [dict(r) for r in conn.execute("SELECT doi, title FROM cases WHERE review_id = ?", (review_id,))]
+        return {"title": review["title"], "topic": review["topic"], "papers_wanted": review["paper_target"],
+                "papers_added": added, "search_state": review["search_state"]}
+
+    def search_papers(review_id: int, query: str, page: int = 1) -> dict:
+        """Search published articles for a query. Returns title, DOI, year, journal, open access and abstract.
+        Use your own queries (synonyms, narrower or wider terms) and later pages if the first results are weak."""
+        review = db.get_review_by_id(review_id)
+        if not review or review["input_kind"] != "topic":
+            return {"error": "Not a topic review"}
+        page = max(int(page), 1)
+        if ctx.sandbox:
+            words = {w for w in re.findall(r"[a-z]{4,}", query.lower())}
+            matched = [p for p in sandbox_data.PAPERS
+                       if words & set(re.findall(r"[a-z]{4,}", f"{p['title']} {p['statement']}".lower()))]
+            note = None
+            if not matched:
+                matched, note = sandbox_data.PAPERS, "The sandbox only holds these made-up papers."
+            works = [{"doi": p["doi"], "title": p["title"], "year": p["year"], "journal": p["journal"],
+                      "is_oa": True, "abstract": p["statement"]} for p in matched] if page == 1 else []
+            result = {"count": len(works), "works": works, "source_url": "sandbox://search", "note": note}
+        else:
+            openalex = getattr(ctx.sources, "openalex", None)
+            if openalex is None:
+                return {"error": "Paper search is not set up on this server"}
+            try:
+                found = openalex.search_works(query, limit=25, page=page)
+            except Exception as error:
+                return {"error": f"Search failed: {type(error).__name__}. Try again or change the query."}
+            works = [{k: w.get(k) for k in ("doi", "title", "year", "journal", "is_oa")}
+                     | {"abstract": (w.get("abstract") or "")[:800]} for w in found["works"] if w.get("doi")]
+            result = {"count": found["count"], "works": works, "source_url": found["source_url"]}
+        seen = _seen(review_id) | {w["doi"] for w in works}
+        db.set_setting(f"search_seen_{review_id}", json.dumps(sorted(seen)))
+        added = {c["doi"] for c in db.list_cases(review_id, review["researcher_id"])}
+        for work in result["works"]:
+            work["already_added"] = work["doi"] in added
+        db.log_event("paper_finder", "searched", {"query": query, "page": page, "results": len(works),
+                                                  "source": result["source_url"]}, review_id=review_id)
+        return result
+
+    def add_paper(review_id: int, doi: str, reason: str) -> dict:
+        """Add one paper from your search results to the review. Give the reason it fits the topic.
+        The agents will then read it and, if it says data is available upon request, ask the authors."""
+        review = db.get_review_by_id(review_id)
+        if not review or review["input_kind"] != "topic":
+            return {"error": "Not a topic review"}
+        doi = doi.strip().lower()
+        if doi not in _seen(review_id):
+            return {"error": "This DOI did not come from search_papers. Only add papers you found with the search."}
+        if db.count_cases(review_id) >= (review["paper_target"] or 0):
+            return {"error": "The review already has the number of papers the researcher asked for. Call finish_search."}
+        if any(c["doi"] == doi for c in db.list_cases(review_id, review["researcher_id"])):
+            return {"ok": True, "note": "already added"}
+        case_id = db.add_case(review_id, doi, origin="topic")
+        db.update_case(case_id, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+        db.log_event("paper_finder", "paper_added", {"doi": doi, "reason": reason}, case_id=case_id, review_id=review_id)
+        return {"ok": True, "case_id": case_id}
+
+    def finish_search(review_id: int, summary: str) -> dict:
+        """Stop searching. Say which queries you used and why you stopped."""
+        review = db.get_review_by_id(review_id)
+        if not review or review["input_kind"] != "topic":
+            return {"error": "Not a topic review"}
+        db.set_search_state(review_id, "done")
+        db.log_event("paper_finder", "search_finished", {"summary": summary, "papers": db.count_cases(review_id)},
+                     review_id=review_id)
+        return {"ok": True}
+
     return {
+        "paper_finder": [read_review, search_papers, add_paper, finish_search],
         "orchestrator": [read_case, read_paper, record_decision, set_next_step],
         "contact_finder": [read_case, read_paper, record_contact, journal_details],
         "correspondence": [read_case, read_paper, send_email, label_reply],

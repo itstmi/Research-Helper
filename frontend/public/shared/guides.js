@@ -10,8 +10,8 @@ export const GUIDES = {
       ["The four cards", "Each card counts papers in one situation like emails waiting for you or authors who have not replied yet. Click a card to see exactly those papers"],
       ["The coloured bar", "One block for each paper, coloured by where it stands. Point at a block to see the paper and click to open it"],
       ["Recent", "The last ten things that happened in this review with the newest on top"],
-      ["Agents at work", "The latest decisions of the four agents. The live agent view shows every step as it happens"],
-      ["New review", "Starts a review. Paste the DOIs of papers that say their data is available on request and the agents take it from there"],
+      ["Agents at work", "The latest decisions of the five agents. The live agent view shows every step as it happens"],
+      ["New review", "Starts a review. Give a topic and the paper finder looks for papers, or paste your own DOIs. Tick the box if you have already read that each paper says data is available on request"],
     ],
   },
   papers: {
@@ -58,7 +58,8 @@ export const GUIDES = {
     title: "Live agent view",
     lead: "Every step the agents take, as it happens, with the reason behind it",
     parts: [
-      ["The four lamps", "One for each agent. A lamp lights up when that agent does something and the number counts its steps"],
+      ["The five lamps", "One for each agent. A lamp lights up when that agent does something and the number counts its steps"],
+      ["Paper finder", "Searches for papers on your topic, reads the abstracts and adds the ones that fit with a reason for each"],
       ["Orchestrator", "Looks after each paper and decides what happens next"],
       ["Contact finder", "Finds who to write to and saves where the email address was found in the paper"],
       ["Correspondence", "Writes the emails and reads the replies"],
@@ -85,7 +86,7 @@ export const WORDS = [
 ];
 
 export const STEPS = [
-  ["You start a review", "Paste the DOIs of the papers that say their data is available on request"],
+  ["You start a review", "Give a topic and the paper finder searches for papers, or paste your own list of DOIs"],
   ["The agents read each paper", "They find the data statement and the author to write to, and keep the line where the email address appears"],
   ["You read the first email", "Nothing goes out until you approve it"],
   ["They follow up", "A reminder after 14 days, then a co-author, then the journal editor once"],

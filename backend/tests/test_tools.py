@@ -88,3 +88,50 @@ def test_live_mailbox_keeps_drafts_without_gmail(tmp_path):
     result = tools["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)
     assert result["status"] == "awaiting_approval"
     assert [m["status"] for m in db.list_messages(case)] == ["awaiting_approval"]
+
+
+@pytest.fixture
+def topic_tools(tmp_path):
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789")
+    review = db.add_review(researcher, "Supplements", prospero_id="CRD42026000001", input_kind="topic",
+                           topic="vitamin d and zinc supplements", paper_target=2)
+    mail = SandboxMail(db, tmp_path / "files")
+    tools = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
+    return db, tools, review, researcher
+
+
+def test_paper_finder_adds_only_searched_papers_up_to_target(topic_tools):
+    db, t, review, researcher = topic_tools
+    assert "error" in t["add_paper"](review, "10.5555/sandbox.001", "fits")
+    found = t["search_papers"](review, "vitamin zinc")
+    dois = [w["doi"] for w in found["works"]]
+    assert "10.5555/sandbox.001" in dois and "10.5555/sandbox.002" in dois
+    assert t["add_paper"](review, dois[0], "fits")["ok"]
+    assert t["add_paper"](review, dois[0], "fits")["note"] == "already added"
+    assert t["add_paper"](review, dois[1], "fits")["ok"]
+    assert "error" in t["add_paper"](review, dois[2] if len(dois) > 2 else "10.5555/sandbox.003", "fits")
+    cases = db.list_cases(review, researcher)
+    assert {c["origin"] for c in cases} == {"topic"}
+    assert all(c["state"] == "working" for c in cases)
+    assert t["finish_search"](review, "done")["ok"]
+    assert db.get_review_by_id(review)["search_state"] == "done"
+
+
+def test_paper_finder_tools_refuse_other_reviews(tools):
+    db, _, t, case, researcher = tools
+    review = db.get_case(case)["review_id"]
+    assert "error" in t["search_papers"](review, "vitamin")
+    assert "error" in t["read_review"](review)
+
+
+def test_read_paper_explains_origin(tmp_path):
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("a@b.pk", "A")
+    review = db.add_review(researcher, "R", input_kind="marked")
+    case = db.add_case(review, "10.5555/sandbox.001", origin="marked")
+    tools = {f.__name__: f for group in build_tools(Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f")).values()
+             for f in group}
+    paper = tools["read_paper"](case)
+    assert paper["origin"] == "marked"
+    assert "Do not close" in paper["origin_meaning"]

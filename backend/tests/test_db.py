@@ -81,3 +81,45 @@ def test_splitting_the_old_shared_sandbox_keeps_only_your_records(tmp_path):
     assert db.list_reviews(other) == []
     assert db.get_researcher(other) is None
     assert len(db.list_events(case_id=my_case)) == 1
+
+
+def test_old_database_gets_new_columns(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE researchers (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+                orcid TEXT, institution TEXT, supervisor TEXT, password_hash TEXT, created_at TEXT NOT NULL);
+            CREATE TABLE reviews (id INTEGER PRIMARY KEY, researcher_id INTEGER NOT NULL, title TEXT NOT NULL,
+                prospero_id TEXT, created_at TEXT NOT NULL);
+            CREATE TABLE cases (id INTEGER PRIMARY KEY, review_id INTEGER NOT NULL, doi TEXT NOT NULL, title TEXT,
+                statement TEXT, state TEXT NOT NULL DEFAULT 'new', step TEXT NOT NULL DEFAULT 'request',
+                next_wake_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (review_id, doi));
+            CREATE TABLE events (id INTEGER PRIMARY KEY, case_id INTEGER, agent TEXT NOT NULL, action TEXT NOT NULL,
+                detail TEXT NOT NULL, created_at TEXT NOT NULL);
+            INSERT INTO researchers VALUES (1, 'a@b.pk', 'A', NULL, NULL, NULL, NULL, '2026-01-01');
+            INSERT INTO reviews VALUES (1, 1, 'Old review', NULL, '2026-01-01');
+            INSERT INTO cases (id, review_id, doi, created_at, updated_at) VALUES (1, 1, '10.1/a', 'x', 'x');
+        """)
+    db = Database(path)
+    assert db.get_review_by_id(1)["input_kind"] == "dois"
+    assert db.get_case(1)["origin"] == "dois"
+    db.log_event("paper_finder", "searched", {"query": "x"}, review_id=1)
+
+
+def test_review_events_include_review_level_events(db):
+    researcher, review, case = make_case(db)
+    db.log_event("paper_finder", "searched", {"query": "tb"}, review_id=review)
+    db.log_event("orchestrator", "decision", {"decision": "ask"}, case_id=case)
+    actions = [e["action"] for e in db.list_review_events(review, researcher)]
+    assert actions == ["searched", "decision"]
+    other = db.add_researcher("x@y.pk", "X")
+    assert db.list_review_events(review, other) == []
+
+
+def test_topic_review_starts_searching(db):
+    researcher = db.add_researcher("t@u.pk", "T")
+    review = db.add_review(researcher, "Topic review", input_kind="topic", topic="vitamin d tb", paper_target=5)
+    assert db.searching_reviews() == [review]
+    db.set_search_state(review, "done")
+    assert db.searching_reviews() == []

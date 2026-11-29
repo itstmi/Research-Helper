@@ -1,6 +1,7 @@
 // Turns raw agent events into plain sentences. Used by the dashboard and the agent view.
 const WHO = {
   orchestrator: "Orchestrator",
+  paper_finder: "Paper finder",
   contact_finder: "Contact finder",
   correspondence: "Correspondence",
   data_checker: "Data checker",
@@ -29,6 +30,16 @@ export function describe(event) {
   switch (event.action) {
     case "wake":
       return { ...base, icon: "⏰", text: `Woke up the orchestrator for case ${event.case_id}.`, why: d.reason };
+    case "search_started":
+      return { ...base, icon: "⏰", text: `Started looking for papers on "${d.topic}".` };
+    case "searched":
+      return { ...base, icon: "📚", text: `Searched for "${d.query}" and got ${d.results} papers${d.page > 1 ? ` (page ${d.page})` : ""}.` };
+    case "paper_added":
+      return { ...base, icon: "📄", text: `Added ${d.doi} to the review.`, why: d.reason };
+    case "search_finished":
+      return { ...base, icon: "✅", text: `Finished the search with ${d.papers} papers.`, why: d.summary };
+    case "search_failed":
+      return { ...base, icon: "⚠️", text: "The paper search stopped.", why: d.reason };
     case "reply_received":
       return { ...base, icon: "📥", text: `A reply arrived for case ${event.case_id}.` };
     case "contact_saved":
@@ -59,5 +70,5 @@ export function describe(event) {
 
 // Events worth showing to the researcher in "Recent" (not every internal step).
 export const RECENT_ACTIONS = new Set([
-  "reply_received", "contact_saved", "awaiting_approval", "email_sent", "reply_labelled", "data_checked", "approved_email", "decision",
+  "paper_added", "search_finished", "reply_received", "contact_saved", "awaiting_approval", "email_sent", "reply_labelled", "data_checked", "approved_email", "decision",
 ]);

@@ -81,6 +81,21 @@ def test_live_review_checks_dois_and_never_sends(client):
     assert client.post(f"/api/reviews/{review_id}/advance", json={"hours": 24}).status_code == 400
 
 
+def test_topic_and_marked_reviews(client):
+    signup(client, "t@uni.edu.pk")
+    base = {"title": "Topic review", "prospero_id": "CRD420260001234"}
+    assert client.post("/api/reviews?mode=sandbox", json=base | {"input_kind": "topic", "topic": " "}).status_code == 400
+    topic = client.post("/api/reviews?mode=sandbox", json=base | {"input_kind": "topic", "topic": "vitamin d", "paper_target": 3})
+    review_id = topic.json()["id"]
+    assert client.get(f"/api/reviews/{review_id}/cases?mode=sandbox").json() == []
+    review = next(r for r in client.get("/api/reviews?mode=sandbox").json() if r["id"] == review_id)
+    assert (review["input_kind"], review["topic"], review["paper_target"], review["search_state"]) == ("topic", "vitamin d", 3, "searching")
+    assert client.get(f"/api/reviews/{review_id}/events?mode=sandbox").json()["searching"] is True
+    marked = client.post("/api/reviews", json=base | {"input_kind": "marked", "dois": ["10.1000/xyz"]})
+    cases = client.get(f"/api/reviews/{marked.json()['id']}/cases").json()
+    assert [c["origin"] for c in cases] == ["marked"]
+
+
 def test_other_researcher_cannot_open_a_case(api):
     from fastapi.testclient import TestClient
     owner = TestClient(api.app, base_url="https://testserver")

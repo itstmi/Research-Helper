@@ -2,10 +2,11 @@
 
 ## Agents
 
-One orchestrator and three specialists, built with Google ADK. All run in one process; the orchestrator calls the specialists through `AgentTool`. Everything else is plain tools the agents choose to call.
+One orchestrator, three specialists and a paper finder, built with Google ADK. All run in one process; the orchestrator calls the specialists through `AgentTool`. The paper finder runs once per topic review, before the cases start. Everything else is plain tools the agents choose to call.
 
 | Agent | Job | Decides |
 |---|---|---|
+| Paper finder | For a topic review: searches with its own queries, reads titles and abstracts, adds the papers that fit with a reason, stops at the number asked for or when good results run out. | Which queries to run and which papers fit the topic. It can only add DOIs its own searches returned. |
 | Orchestrator | Owns each paper's case. Takes the input, reads the paper to find the "upon request" statement, picks the specialist, plans the next step, builds the report from the event log. | Which paper needs work, who handles it, when to wake up next, when to move to reminder, co-author, editor, or close. |
 | Contact-finder | Finds the corresponding author's published email (PMC, PubMed, open access PDF), a new address after a bounce (institution page, ORCID), co-authors, the journal editor and the journal's data policy. | Which address is trustworthy. |
 | Correspondence | Drafts each email with the trust details, sends it after approval, reads replies and labels them: yes, refusal, partial data, bounce, DUA needed, protocol needed, out of office, ask co-author. | What the reply means and what to answer. DUA and protocol cases go to the researcher. |
@@ -35,9 +36,11 @@ Rules live in the tools, not only in prompts, so a wrong agent decision is stopp
 
 ## Input
 
-1. A topic (search via OpenAlex).
-2. A list of papers (DOIs).
-3. A list already marked "upon request" (detection step is skipped).
+1. A topic. The paper finder agent searches OpenAlex with its own queries, reads the abstracts and adds the papers that fit, up to the number the researcher asks for. Every search and every added paper is logged with a reason.
+2. A list of papers (DOIs). The orchestrator checks each paper really says data is available upon request.
+3. The same list marked by the researcher as "upon request" (they have read the papers). The orchestrator does not close a case because the sentence is missing from the text we could read.
+
+Each case keeps its origin (topic, dois, marked) and the agents read it with the paper.
 
 All research fields are in scope.
 

@@ -27,6 +27,10 @@ CREATE TABLE IF NOT EXISTS reviews (
     researcher_id INTEGER NOT NULL REFERENCES researchers(id),
     title TEXT NOT NULL,
     prospero_id TEXT,
+    input_kind TEXT NOT NULL DEFAULT 'dois',
+    topic TEXT,
+    paper_target INTEGER,
+    search_state TEXT NOT NULL DEFAULT 'none',
     created_at TEXT NOT NULL
 );
 
@@ -39,6 +43,7 @@ CREATE TABLE IF NOT EXISTS cases (
     state TEXT NOT NULL DEFAULT 'new',
     step TEXT NOT NULL DEFAULT 'request',
     next_wake_at TEXT,
+    origin TEXT NOT NULL DEFAULT 'dois',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (review_id, doi)
@@ -84,6 +89,7 @@ CREATE TABLE IF NOT EXISTS files (
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY,
     case_id INTEGER REFERENCES cases(id),
+    review_id INTEGER REFERENCES reviews(id),
     agent TEXT NOT NULL,
     action TEXT NOT NULL,
     detail TEXT NOT NULL,
@@ -129,9 +135,23 @@ CREATE TABLE IF NOT EXISTS gmail_threads (
 );
 
 CREATE INDEX IF NOT EXISTS idx_cases_wake ON cases (next_wake_at);
+CREATE INDEX IF NOT EXISTS idx_events_review ON events (review_id);
 CREATE INDEX IF NOT EXISTS idx_events_case ON events (case_id);
 CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
 """
+
+
+# Columns added after the first release. Older database files get them on start.
+ADDED_COLUMNS = [
+    # How the researcher gave the papers: a topic, a list of DOIs, or DOIs already marked "upon request".
+    ("reviews", "input_kind", "TEXT NOT NULL DEFAULT 'dois'"),
+    ("reviews", "topic", "TEXT"),
+    ("reviews", "paper_target", "INTEGER"),
+    # none, searching or done; only topic reviews search.
+    ("reviews", "search_state", "TEXT NOT NULL DEFAULT 'none'"),
+    ("cases", "origin", "TEXT NOT NULL DEFAULT 'dois'"),
+    ("events", "review_id", "INTEGER REFERENCES reviews(id)"),
+]
 
 
 class Database:
@@ -140,6 +160,10 @@ class Database:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
+            for table, column, ddl in ADDED_COLUMNS:
+                exists = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{table}'").fetchone()
+                if exists and column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
             conn.executescript(SCHEMA)
 
     @contextmanager
@@ -239,7 +263,8 @@ class Database:
     def list_review_events(self, review_id, researcher_id, after_id=0):
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT e.* FROM events e JOIN cases c ON c.id = e.case_id JOIN reviews r ON r.id = c.review_id "
+                "SELECT e.* FROM events e LEFT JOIN cases c ON c.id = e.case_id "
+                "JOIN reviews r ON r.id = COALESCE(c.review_id, e.review_id) "
                 "WHERE r.id = ? AND r.researcher_id = ? AND e.id > ? ORDER BY e.id LIMIT 500",
                 (review_id, researcher_id, after_id),
             ).fetchall()
@@ -250,13 +275,33 @@ class Database:
             events.append(item)
         return events
 
-    def add_review(self, researcher_id, title, prospero_id=None):
+    def add_review(self, researcher_id, title, prospero_id=None, input_kind="dois", topic=None, paper_target=None):
+        search_state = "searching" if input_kind == "topic" else "none"
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO reviews (researcher_id, title, prospero_id, created_at) VALUES (?, ?, ?, ?)",
-                (researcher_id, title, prospero_id, self._stamp()),
+                "INSERT INTO reviews (researcher_id, title, prospero_id, input_kind, topic, paper_target, search_state, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (researcher_id, title, prospero_id, input_kind, topic, paper_target, search_state, self._stamp()),
             )
             return cur.lastrowid
+
+    def get_review_by_id(self, review_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        return dict(row) if row else None
+
+    def set_search_state(self, review_id, state):
+        with self.connect() as conn:
+            conn.execute("UPDATE reviews SET search_state = ? WHERE id = ?", (state, review_id))
+
+    def searching_reviews(self):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id FROM reviews WHERE search_state = 'searching' ORDER BY id").fetchall()
+        return [r["id"] for r in rows]
+
+    def count_cases(self, review_id):
+        with self.connect() as conn:
+            return conn.execute("SELECT COUNT(*) AS n FROM cases WHERE review_id = ?", (review_id,)).fetchone()["n"]
 
     def get_review(self, review_id, researcher_id):
         with self.connect() as conn:
@@ -265,13 +310,13 @@ class Database:
             ).fetchone()
         return dict(row) if row else None
 
-    def add_case(self, review_id, doi, title=None, statement=None):
+    def add_case(self, review_id, doi, title=None, statement=None, origin="dois"):
         stamp = self._stamp()
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO cases (review_id, doi, title, statement, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (review_id, doi.strip().lower(), title, statement, stamp, stamp),
+                "INSERT INTO cases (review_id, doi, title, statement, origin, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (review_id, doi.strip().lower(), title, statement, origin, stamp, stamp),
             )
             return cur.lastrowid
 
@@ -422,11 +467,11 @@ class Database:
             conn.executemany("UPDATE sandbox_queue SET delivered = 1 WHERE id = ?", [(r["id"],) for r in rows])
         return [{"case_id": r["case_id"], "reply": json.loads(r["reply"])} for r in rows]
 
-    def log_event(self, agent, action, detail, case_id=None):
+    def log_event(self, agent, action, detail, case_id=None, review_id=None):
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO events (case_id, agent, action, detail, created_at) VALUES (?, ?, ?, ?, ?)",
-                (case_id, agent, action, json.dumps(detail, ensure_ascii=False), self._stamp()),
+                "INSERT INTO events (case_id, review_id, agent, action, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (case_id, review_id, agent, action, json.dumps(detail, ensure_ascii=False), self._stamp()),
             )
             return cur.lastrowid
 
@@ -519,6 +564,8 @@ class Database:
             for table in ("events", "sandbox_queue", "files", "messages", "contacts"):
                 conn.execute(f"DELETE FROM {table} WHERE case_id IN ({others})", (researcher_id,))
             conn.execute(f"DELETE FROM cases WHERE id IN ({others})", (researcher_id,))
+            conn.execute("DELETE FROM events WHERE review_id IN (SELECT id FROM reviews WHERE researcher_id != ?)",
+                         (researcher_id,))
             conn.execute("DELETE FROM reviews WHERE researcher_id != ?", (researcher_id,))
             conn.execute("DELETE FROM sessions WHERE researcher_id != ?", (researcher_id,))
             conn.execute("DELETE FROM researchers WHERE id != ?", (researcher_id,))

@@ -25,7 +25,9 @@ Each time:
 4. Call record_decision with what you decided and why, then set_next_step with the step, state and wake-up time.
 
 Guidance:
-- No "upon request" sentence in the paper: close the case and say why.
+- read_paper tells you how the paper came into the review (origin) and what that means. Follow it:
+  - topic or dois: no "upon request" sentence in the paper means close the case and say why.
+  - marked: the researcher has confirmed the sentence. Never close for a missing sentence; go ahead and ask.
 - After a request, wait 14 days (336 hours) for a reply before the reminder.
 - After an unanswered reminder, wait 7 days, then try one co-author. After that, if the journal has a data
   policy and an editor address, write to the editor once; otherwise close the case.
@@ -58,12 +60,33 @@ one-line summary. Report back what each reply means for the case.
 {RULES}
 """
 
+PAPER_FINDER = f"""
+You build the paper list for a systematic review from the researcher's topic. Other agents will later ask the
+authors of these papers for their data, so only add papers that truly fit the topic.
+
+1. Call read_review to see the topic, how many papers the researcher wants and what is already added.
+2. Call search_papers with your own queries. Try synonyms, the main outcome and population, and later pages when
+   results are weak. Read the title and abstract of each result.
+3. Call add_paper for each paper that fits, with a one-line reason. Do not add papers only because they are open
+   access, and do not add reviews or protocols when the topic needs primary studies.
+4. Stop when you reach the number wanted or when good results run out, then call finish_search with the queries
+   you used and why you stopped.
+{RULES}
+"""
+
 DATA_CHECKER = f"""
 You check files received for a case. Call inspect_file for each file and read_paper for what the paper
 reports (participants, arms). Compare row count and groups with the paper and list what is missing.
 Record the result with report_data_check. You only read; you never change, clean or fill in data.
 {RULES}
 """
+
+
+def build_paper_finder(model, tools):
+    return LlmAgent(
+        name="paper_finder", model=model, instruction=PAPER_FINDER, tools=tools["paper_finder"],
+        description="Searches for papers that fit a review topic and adds them to the review.",
+    )
 
 
 def build_agents(model, tools):

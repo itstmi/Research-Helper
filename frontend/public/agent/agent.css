@@ -20,5 +20,6 @@
 .log .line > div { display: block; }
 .agent-side { margin-top: 0; }
 .lamps { grid-template-columns: repeat(2, 1fr); }
+.lamps .lamp.wide { grid-column: 1 / -1; }
 .log { min-height: 320px; }
 .log .case { white-space: nowrap; }

@@ -284,14 +284,38 @@ function signupPage() { authPage("signup"); }
 // New review
 
 function newReviewDialog() {
+  let kind = "topic";
+  const topicFields = el("div", { class: "stack" },
+    el("label", {}, "Topic of your review",
+      el("textarea", { name: "topic", rows: 3, maxlength: 300, placeholder: "Vitamin D supplementation and sputum conversion in adults with pulmonary TB" })),
+    el("label", {}, "How many papers the agents should find (1 to 100)",
+      el("input", { name: "paper_target", type: "number", min: 1, max: 100, value: 25 })));
+  const listFields = el("div", { class: "stack" },
+    sandbox() ? null : el("label", {}, "DOIs of your papers, one per line (up to 100)",
+      el("textarea", { name: "dois", rows: 5, placeholder: "10.12669/pjms.41.4.11718" })),
+    el("label", { class: "check" },
+      el("input", { type: "checkbox", name: "marked" }),
+      el("span", {}, "I have read these papers and each one says its data is available upon request")));
+  const hint = el("p", { class: "muted small" });
+  const showKind = (next) => {
+    kind = next;
+    topicFields.hidden = kind !== "topic";
+    listFields.hidden = kind !== "list";
+    topicFields.querySelector("textarea").required = kind === "topic";
+    listFields.querySelector("textarea")?.toggleAttribute("required", kind === "list");
+    hint.textContent = kind === "topic"
+      ? "The paper finder searches for papers on your topic and adds the ones that fit. The other agents then read each one and only ask authors whose paper says data is available upon request."
+      : "The agents read each paper and find who to ask. If you tick the box they trust your reading and do not look for the sentence themselves.";
+    for (const b of switcher.children) b.setAttribute("aria-pressed", String(b.dataset.kind === kind));
+  };
+  const switcher = el("div", { class: "switcher", role: "group", "aria-label": "How you give the papers" },
+    el("button", { type: "button", "data-kind": "topic", onclick: () => showKind("topic") }, "A topic"),
+    el("button", { type: "button", "data-kind": "list", onclick: () => showKind("list") }, "A list of papers"));
   const fields = [
     el("label", {}, "Review title", el("input", { name: "title", required: true, minlength: 5, placeholder: "Vitamin D and treatment outcomes in pulmonary TB" })),
     el("label", {}, "PROSPERO ID", el("input", { name: "prospero_id", required: true, placeholder: "CRD420260001234", pattern: "CRD\\d{8,14}" })),
+    switcher, topicFields, listFields, hint,
   ];
-  if (!sandbox()) {
-    fields.push(el("label", {}, "DOIs of the included papers, one per line (up to 20)",
-      el("textarea", { name: "dois", required: true, rows: 5, placeholder: "10.12669/pjms.41.4.11718" })));
-  }
   const dialog = el("dialog", { class: "sheet", "aria-labelledby": "new-review-title" });
   const close = () => { dialog.close(); dialog.remove(); };
   const form = el("form", { class: "stack" }, fields,
@@ -302,18 +326,24 @@ function newReviewDialog() {
     e.preventDefault();
     submitting(form, async (data) => {
       const body = { title: data.title, prospero_id: data.prospero_id };
-      if (!sandbox()) body.dois = data.dois.split(/\s+/).filter(Boolean);
+      if (kind === "topic") {
+        Object.assign(body, { input_kind: "topic", topic: data.topic.trim(), paper_target: Number(data.paper_target) || 25 });
+      } else {
+        body.input_kind = data.marked ? "marked" : "dois";
+        if (!sandbox()) body.dois = data.dois.split(/\s+/).filter(Boolean);
+      }
       const review = await api("/api/reviews", { method: "POST", body });
       rememberReview(review.id);
       close();
       if (location.hash === "#/dashboard") route(); else location.hash = "#/dashboard";
     });
   });
+  showKind("topic");
   dialog.append(
     el("h2", { id: "new-review-title" }, sandbox() ? "New sandbox review" : "New review"),
     el("p", { class: "muted" }, sandbox()
       ? "Eight made-up papers and authors, each answering in a different way. Nobody real is emailed."
-      : "Add the papers that say their data is available on request. The agents read each paper, find who to ask and draft the first email for you to approve."),
+      : "Give a topic or your own list of papers. The agents find who to ask and draft the first email for you to approve."),
     form);
   dialog.addEventListener("cancel", (e) => { e.preventDefault(); close(); });
   document.body.append(dialog);
@@ -734,7 +764,7 @@ function aboutPage() {
         el("h2", {}, "What it is"),
         el("p", {}, "Many papers say their data is available on request"),
         el("p", {}, "Asking every author, waiting, reminding and keeping track takes weeks so most review teams never do it"),
-        el("p", {}, "Research Helper does that part for you. Four AI agents write to the authors from your own email, follow up and check the files that come back"),
+        el("p", {}, "Research Helper does that part for you. Five AI agents find the papers, write to the authors from your own email, follow up and check the files that come back"),
         el("p", {}, "You keep the final say on everything")),
       el("div", { class: "panel" },
         el("h2", {}, "What it never does"),
