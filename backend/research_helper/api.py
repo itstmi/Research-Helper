@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from research_helper import config, sandbox_data
+from research_helper import clock, config, sandbox_data
 from research_helper.db import Database
 from research_helper.engine import Engine
 from research_helper.gmail import Gmail, GmailError
@@ -218,7 +218,9 @@ class NewReview(BaseModel):
 
 
 class Advance(BaseModel):
-    hours: int = Field(ge=1, le=24 * 30)
+    # The pages send to_next: the clock jumps to the next step. hours stays for scripts and tests.
+    hours: int | None = Field(default=None, ge=1, le=24 * 30)
+    to_next: bool = False
 
 
 def start_session(response, researcher_id):
@@ -365,7 +367,8 @@ def events(review_id: int, after_id: int = 0, space=Depends(workspace), research
     searching = review.get("search_state") == "searching"
     return {"events": space.db.list_review_events(review_id, researcher["id"], after_id),
             "busy": space.lock.locked() or searching, "searching": searching,
-            "clock": space.db.now().isoformat(timespec="seconds")}
+            "clock": space.db.now().isoformat(timespec="seconds"),
+            "next": clock.next_step(space.db, review_id) if space.sandbox else None}
 
 
 @app.get("/api/reviews/{review_id}/pending")
@@ -402,9 +405,15 @@ async def advance(review_id: int, data: Advance, space=Depends(workspace), resea
         raise HTTPException(400, "Time can only be moved in the sandbox")
     if space.lock.locked():
         raise HTTPException(409, "Agents are still working. Wait for them to finish.")
-    space.db.skip_time(data.hours)
+    if data.to_next:
+        if not clock.jump(space.db, review_id):
+            raise HTTPException(400, clock.next_step(space.db, review_id)["what"])
+    elif data.hours:
+        space.db.skip_time(data.hours)
+    else:
+        raise HTTPException(400, "Say how far to move the clock")
     asyncio.create_task(space.tick())
-    return {"clock": space.db.now().isoformat(timespec="seconds")}
+    return {"clock": space.db.now().isoformat(timespec="seconds"), "next": clock.next_step(space.db, review_id)}
 
 
 @app.get("/api/reviews/{review_id}/report")

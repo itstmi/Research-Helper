@@ -64,14 +64,17 @@ function addLine(event, fresh) {
   if (fresh) setTimeout(() => line.classList.remove("fresh"), 8000);
 }
 
-function controls(clock, busy) {
-  const move = (hours, text) => el("button", { class: "quiet", type: "button", disabled: busy, onclick: async (e) => {
+function controls(data) {
+  const next = data.next || { kind: "done", what: "Nothing more happens on its own" };
+  const canMove = !data.busy && (next.kind === "later" || next.kind === "due");
+  const text = next.kind === "later" ? `Next: ${next.what}, ${when(next.at, true)}` : next.kind === "due" ? `Now: ${next.what}` : next.what;
+  const button = el("button", { class: "quiet", type: "button", disabled: !canMove, onclick: async (e) => {
     e.target.disabled = true;
-    try { await api(`/api/reviews/${reviewId}/advance`, { method: "POST", body: { hours } }); } catch (error) { statusLine.textContent = error.message; }
+    try { await api(`/api/reviews/${reviewId}/advance`, { method: "POST", body: { to_next: true } }); } catch (error) { statusLine.textContent = error.message; }
     poll();
-  } }, text);
+  } }, next.kind === "due" ? "Run it now" : "Go to next step");
   document.getElementById("controls").replaceChildren(el("div", { class: "sandbox-bar" },
-    el("span", {}, `Sandbox clock: ${when(clock, true)}`), move(24, "Move 1 day"), move(24 * 7, "Move 1 week"), move(24 * 14, "Move 2 weeks")));
+    el("span", {}, `Sandbox clock: ${when(data.clock, true)}`), el("span", { class: "next" }, text), button));
 }
 
 let polling = false;
@@ -91,7 +94,7 @@ async function poll() {
     }
     statusLine.textContent = data.busy ? "Agents are working…" : "Idle, waiting for the next step";
     statusLine.className = `status${data.busy ? " busy" : ""}`;
-    if (getMode() === "sandbox") controls(data.clock, data.busy);
+    if (getMode() === "sandbox") controls(data);
     timer = setTimeout(poll, data.busy ? 2500 : 8000);
   } catch (error) {
     statusLine.textContent = error.message;

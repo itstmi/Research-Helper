@@ -410,21 +410,27 @@ function feedLine(e) {
     el("div", {}, el("span", { class: "who" }, d.who), d.text, d.why ? el("span", { class: "why" }, d.why) : null));
 }
 
-function sandboxClock(clock, busy, onMoved) {
-  const status = el("span", { class: busy ? "busy" : "" }, busy ? "Agents are working on the last step…" : "Move the clock to see what happens next.");
-  const move = (hours, text) => el("button", {
-    class: "quiet", type: "button", disabled: busy,
+// One button moves the clock straight to the next thing that will happen, so every click does real work.
+function sandboxClock(feed, onMoved) {
+  const next = feed.next || { kind: "done", what: "Nothing more happens on its own" };
+  const canMove = !feed.busy && (next.kind === "later" || next.kind === "due");
+  const status = el("span", { class: feed.busy ? "busy" : "" }, feed.busy
+    ? "Agents are working on the last step…"
+    : next.kind === "later" ? `Next: ${next.what}, ${when(next.at, true)}`
+    : next.kind === "due" ? `Now: ${next.what}` : next.what);
+  const button = el("button", {
+    type: "button", disabled: !canMove,
     onclick: async (e) => {
       e.target.disabled = true;
-      try { await api(`/api/reviews/${state.reviewId}/advance`, { method: "POST", body: { hours } }); }
+      try { await api(`/api/reviews/${state.reviewId}/advance`, { method: "POST", body: { to_next: true } }); }
       catch (error) { status.textContent = error.message; }
       onMoved();
     },
-  }, text);
+  }, next.kind === "due" ? "Run it now" : "Go to next step");
   return el("section", { class: "clock", "aria-label": "Sandbox clock" },
-    el("div", {}, el("span", { class: "label" }, "Sandbox date"), el("strong", {}, when(clock, true))),
+    el("div", {}, el("span", { class: "label" }, "Sandbox date"), el("strong", {}, when(feed.clock, true))),
     status,
-    el("div", { class: "row" }, move(24, "+1 day"), move(24 * 7, "+1 week"), move(24 * 14, "+2 weeks")));
+    el("div", { class: "row" }, button));
 }
 
 async function dashboardData(review) {
@@ -487,7 +493,7 @@ function fillDashboard(slots, review, [cases, pending, feed], refresh) {
     card(count("waiting_reply"), "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
     card(ready, ready === 1 ? "dataset ready for you" : "datasets ready for you", "Public or received", "#/papers?show=ready", ready > 0),
     card(count("waiting_researcher"), "requests need your action", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
-  slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed.clock, feed.busy, refresh) : "");
+  slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh) : "");
   slots.recent.replaceChildren(recent.length
     ? el("ol", { class: "timeline" }, recent.map((e) => {
         const d = describe(e);

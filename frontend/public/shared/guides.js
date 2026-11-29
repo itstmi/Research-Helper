@@ -85,7 +85,7 @@ export const GUIDES = {
       ["Correspondence", "Writes the emails and reads the replies"],
       ["Data checker", "Opens files that arrive and checks them against what the paper reported without changing anything"],
       ["Filters", "Show one agent at a time. You shows the steps you took yourself like approving an email"],
-      ["Sandbox clock", "In the sandbox the buttons move time forward by a day, a week or two weeks so you can watch replies, reminders and data checks happen in minutes"],
+      ["Sandbox clock", "In the sandbox one button moves time straight to the next thing that will happen, like an author's reply or a reminder that is due. The line beside it says what and when. The button is off while you need to approve an email or when nothing more will happen"],
     ],
   },
 };
@@ -106,7 +106,7 @@ export const WORDS = [
   ["Data use agreement", "A form some authors want signed before they share data. Only you or your supervisor can sign it"],
   ["Protocol", "The plan of your review. Some authors ask to see it first"],
   ["Checksum", "A fingerprint of a file. If even one letter changes the fingerprint changes so it proves the file was not altered"],
-  ["Sandbox", "A test lab with made-up papers in eight fields and made-up authors who reply in every way a real author might. Nobody real is emailed and you can move the clock forward"],
+  ["Sandbox", "A test lab with made-up papers in eight fields and made-up authors who reply in every way a real author might. Nobody real is emailed and the clock jumps to the next step so 14 days pass in minutes"],
   ["Free full text", "A legal free copy of a paper, for example from PubMed Central or a university repository"],
 ];
 

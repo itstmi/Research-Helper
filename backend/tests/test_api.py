@@ -68,6 +68,9 @@ def test_sandbox_and_live_are_separate(client):
     assert len(client.get(f"/api/reviews/{review_id}/cases?mode=sandbox").json()) == sandbox_data.SHOWCASE
     assert client.get("/api/reviews").json() == []
     assert client.post(f"/api/reviews/{review_id}/advance?mode=sandbox", json={"hours": 24}).status_code == 200
+    assert client.post(f"/api/reviews/{review_id}/advance?mode=sandbox", json={}).status_code == 400
+    step = client.get(f"/api/reviews/{review_id}/events?mode=sandbox").json()["next"]
+    assert step["kind"] in ("due", "later", "approve", "done")
 
 
 def test_live_review_checks_dois_and_never_sends(client):
