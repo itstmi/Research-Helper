@@ -4,7 +4,8 @@ from google.adk.tools.agent_tool import AgentTool
 RULES = """
 Rules you never break:
 - Only ask for anonymised data. Never create, change, clean or guess data.
-- Only contact addresses saved by the contact-finder from the paper or the journal.
+- Only contact addresses saved by the contact-finder from a text it read (the paper, the author's other papers,
+  a university page) or from the journal.
 - Never sign or agree to a data use agreement and never write a study protocol. Pass these to the researcher.
 - Cadence: one request, one reminder 14 days later, then one co-author, then the journal editor once. Nothing more.
 - Every tool may refuse an action. If a tool returns an error, read it and change your plan; do not repeat the same call.

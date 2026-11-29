@@ -33,12 +33,14 @@ export const GUIDES = {
       ["Data found", "The data is already public in a repository or the paper's supplementary files. Download it from the link and check it yourself. The tool does not open these files"],
       ["Upon request", "The paper says data is available on request, so the agents ask the authors for you"],
       ["No data offered", "The paper neither shares data nor offers it on request. These still count in your PRISMA report"],
-      ["Free full text", "A link to a legal free copy of the paper when one exists, or the paper's own page"],
+      ["Free full text", "A link to a legal free copy of the paper when one exists. Papers without one show no link"],
+      ["Data ready", "Every paper whose data you can download now, either public or already sent by the authors"],
+      ["Approve the email", "This paper's first email is written and waits for you. Read it on the paper's page or on the Emails page"],
       ["The steps", "Every request moves the same way. First request, then a reminder after 14 days, then a co-author, then the journal editor once, then closed"],
       ["Waiting", "The author has not replied yet"],
       ["Needs you", "The author asked for something only you can give like a signed agreement or your study protocol"],
       ["Next check", "The day the agents look at a paper again. Nothing happens to it before then unless a reply comes in"],
-      ["Opening a paper", "Shows the data statement, the links to public data, every email sent and received, who was contacted and where their address was found, the files that came in and every decision the agents made"],
+      ["Opening a paper", "Shows the data statement, the links to public data, the email waiting for you, every email sent and received, who was contacted and where their address was found, the files that came in and every decision the agents made"],
     ],
   },
   emails: {
@@ -46,6 +48,7 @@ export const GUIDES = {
     lead: "Requests the agents wrote and are holding until you read them",
     parts: [
       ["Why you approve", "The first email of a review goes out only after you read it. After that the rest of that review follows the same pattern without asking again"],
+      ["Approve and send", "Sends every email of this review that waits for you. The same button is on each paper's page. The 14 day wait for a reply starts when you approve"],
       ["The ticks", "They confirm each email has your name, ORCID, institution and PROSPERO ID, asks only for anonymised data, lets the author say no and has no links"],
       ["Sending", "Emails leave from your own Gmail. Connect it on the Account page and until then they stay here as drafts"],
     ],
@@ -78,10 +81,11 @@ export const GUIDES = {
       ["The five lamps", "One for each agent. A lamp lights up when that agent does something and the number counts its steps"],
       ["Paper finder", "Searches for papers on your topic, reads the abstracts and adds the ones that fit with a reason for each"],
       ["Orchestrator", "Looks after each paper and decides what happens next"],
-      ["Contact finder", "Finds who to write to in the paper, the author's newer papers or their university page, and saves where the address was found"],
+      ["Contact finder", "Finds who to write to in the paper, the author's newer papers or their university page, and saves the line where the address was found. An address it cannot show in a text is refused"],
       ["Correspondence", "Writes the emails and reads the replies"],
       ["Data checker", "Opens files that arrive and checks them against what the paper reported without changing anything"],
       ["Filters", "Show one agent at a time. You shows the steps you took yourself like approving an email"],
+      ["Sandbox clock", "In the sandbox the buttons move time forward by a day, a week or two weeks so you can watch replies, reminders and data checks happen in minutes"],
     ],
   },
 };
@@ -102,17 +106,18 @@ export const WORDS = [
   ["Data use agreement", "A form some authors want signed before they share data. Only you or your supervisor can sign it"],
   ["Protocol", "The plan of your review. Some authors ask to see it first"],
   ["Checksum", "A fingerprint of a file. If even one letter changes the fingerprint changes so it proves the file was not altered"],
-  ["Sandbox", "Practice mode with made-up papers and authors. Nobody real is emailed and you can move the clock forward"],
+  ["Sandbox", "A test lab with made-up papers in eight fields and made-up authors who reply in every way a real author might. Nobody real is emailed and you can move the clock forward"],
+  ["Free full text", "A legal free copy of a paper, for example from PubMed Central or a university repository"],
 ];
 
 export const STEPS = [
   ["You start a review", "Give a topic and the paper finder searches for papers, or paste your own list of DOIs"],
-  ["The agents read each paper", "They find the data statement and sort the paper. Public data goes to Data found with its link, papers that offer data on request go to Upon request"],
+  ["The agents read each paper", "They find the data statement and sort the paper. Public data goes to Data found with its link, papers that offer data on request go to Upon request and the rest to No data offered"],
   ["They find who to ask", "From the paper, the author's newer papers or their university page, and keep the line where the address appears"],
-  ["You read the first email", "Nothing goes out until you approve it"],
+  ["You read the first email", "Nothing goes out until you approve it on the Emails page or the paper's page"],
   ["They follow up", "A reminder after 14 days, then a co-author, then the journal editor once"],
   ["Replies come in", "Each reply is sorted. Anything unclear or that needs a signature comes to you"],
-  ["Files are checked", "The data checker compares each file with the paper and records a checksum. It never changes the data"],
+  ["Files are checked", "Each file gets a checksum when it arrives and the data checker compares it with the paper. Nobody changes the data"],
   ["You get the report", "PRISMA item 9 numbers and a methods paragraph made from the record"],
 ];
 

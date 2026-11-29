@@ -155,8 +155,8 @@ function reviewPicker(review) {
 
 const STORY = {
   login: {
-    title: "Data available upon request? Let the agents ask.",
-    text: "Research Helper writes to study authors, follows up, finds another author when an email bounces, checks the files that arrive and keeps the record for your PRISMA report. You approve the first email and every later step is logged.",
+    title: "Need the data behind every paper? Let the agents get it.",
+    text: "Research Helper finds the papers on your topic and sorts them by how you get their data. Public data comes with its link. When data is offered on request the agents write to the authors, follow up, find another author when an email bounces, check the files that arrive and keep the record for your PRISMA report. You approve the first email and every step is logged.",
   },
   signup: {
     title: "Spend the night on your review, not your inbox.",
@@ -919,16 +919,17 @@ function aboutPage() {
     el("section", { class: "about-intro" },
       el("div", { class: "panel" },
         el("h2", {}, "What it is"),
-        el("p", {}, "Many papers say their data is available on request"),
-        el("p", {}, "Asking every author, waiting, reminding and keeping track takes weeks so most review teams never do it"),
-        el("p", {}, "Research Helper does that part for you. Five AI agents find the papers and sort them by how you can get the data"),
-        el("p", {}, "When the data is already public you get the link straight away. When it is offered on request the agents write to the authors from your own email, follow up and check the files that come back"),
+        el("p", {}, "A systematic review needs the data behind every paper it includes"),
+        el("p", {}, "Some papers put their data in public, many say it is available on request and some offer nothing. Finding out which is which, then asking every author, waiting and reminding takes weeks, so most review teams never do it"),
+        el("p", {}, "Research Helper does that whole part for you. Five AI agents find the papers on your topic, read each data statement and sort every paper by how you can get its data"),
+        el("p", {}, "When the data is already public you get the link straight away. When it is offered on request the agents write to the authors from your own email, follow up and check the files that come back. Papers that offer nothing are still counted for your report"),
         el("p", {}, "You keep the final say on everything")),
       el("div", { class: "panel" },
         el("h2", {}, "What it never does"),
         el("ul", { class: "rules" },
           el("li", {}, "Never sends the first email of a review without you"),
           el("li", {}, "Never invents, changes or cleans data"),
+          el("li", {}, "Never writes to an address it did not find in a paper, a university page or the journal"),
           el("li", {}, "Never signs an agreement for you"),
           el("li", {}, "Never writes to an author who said no"),
           el("li", {}, "Never sends more than 40 emails a day")))),
