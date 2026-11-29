@@ -54,7 +54,7 @@ Every source is turned into one paper record (title, authors, full text, data st
 | Crossref | Paper details when OpenAlex has no record | All |
 | Europe PMC / PMC | Full text XML with the corresponding email | Biomedical open access |
 | CORE | Full text from university and subject repositories | All |
-| Unpaywall | Links to legal free PDFs; the PDF is downloaded safely (public hosts only, 25 MB cap, every redirect checked) and read as text | All |
+| Unpaywall and CORE discover | Links to legal free PDFs; the PDF is downloaded safely (public hosts only, 25 MB cap, every redirect checked) and read as text | All |
 | PubMed | Author affiliations, which often hold an email even for paywalled papers | Biomedical |
 
 Full text is tried in that order (Europe PMC, CORE, PDF) and stops at the first that works. Every attempt and its result is kept with the paper. A contact is only saved when its address appears in one of these texts, and the matching address is kept as evidence.

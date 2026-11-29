@@ -295,6 +295,15 @@ class Core:
         return None
 
 
+    def discover(self, doi):
+        """CORE's own lookup of a full text link for a DOI, searching CORE and outside sources."""
+        response = self.client.post(f"{CORE_URL}/discover", headers=self.headers, json={"doi": normalise_doi(doi)})
+        if response.status_code in (404, 429):
+            return None
+        response.raise_for_status()
+        return (response.json() or {}).get("fullTextLink") or None
+
+
 class PubMed:
     """PubMed records often keep author emails in the affiliation, even for paywalled papers."""
 
@@ -380,7 +389,7 @@ class LivePapers:
         self._from_pmc(doi, work, paper)
         if not paper["full_text_found"] and self.core:
             self._from_core(doi, paper)
-        if not paper["full_text_found"] and self.unpaywall:
+        if not paper["full_text_found"] and (self.unpaywall or self.core):
             self._from_pdf(doi, work, paper)
         if self.pubmed:
             try:
@@ -431,24 +440,32 @@ class LivePapers:
 
     def _from_pdf(self, doi, work, paper):
         from research_helper.fetch import FetchError
-        try:
-            links = self.unpaywall.pdf_links(doi)
-        except (httpx.HTTPError, ValueError) as error:
-            paper["tried"].append({"source": "Unpaywall", "result": type(error).__name__})
-            return
+        links = []
+        if self.unpaywall:
+            try:
+                links = self.unpaywall.pdf_links(doi)
+            except (httpx.HTTPError, ValueError) as error:
+                paper["tried"].append({"source": "Unpaywall", "result": type(error).__name__})
         if work.get("oa_url") and work["oa_url"].lower().endswith(".pdf") and work["oa_url"] not in links:
             links.append(work["oa_url"])
+        if self.core:
+            try:
+                found = self.core.discover(doi)
+            except (httpx.HTTPError, ValueError):
+                found = None
+            if found and found not in links:
+                links.append(found)
         if not links:
-            paper["tried"].append({"source": "Unpaywall", "result": "no free copy"})
+            paper["tried"].append({"source": "Free PDF", "result": "no free copy found"})
             return
         for link in links[:3]:
             try:
                 final_url, _, data = self.download(link)
                 text = self.pdf_text(data)
             except FetchError as error:
-                paper["tried"].append({"source": "Unpaywall PDF", "result": str(error)})
+                paper["tried"].append({"source": "Free PDF", "result": str(error)})
                 continue
             if len(text.strip()) > 500:
                 self._use(paper, "Open access PDF", final_url, text)
                 return
-            paper["tried"].append({"source": "Unpaywall PDF", "result": "PDF had no readable text"})
+            paper["tried"].append({"source": "Free PDF", "result": "PDF had no readable text"})

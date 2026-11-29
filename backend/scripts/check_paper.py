@@ -2,6 +2,7 @@
 the data statement and every line with an email.
 
 Usage: python scripts/check_paper.py 10.xxxx/yyyy [10.xxxx/zzzz ...]
+       python scripts/check_paper.py --topic "words" [how many]   (open access papers outside PMC)
 """
 import sys
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from research_helper import config
-from research_helper.sources import Core, Crossref, LivePapers, OpenAlex, PubMed, Unpaywall
+from research_helper.sources import Core, Crossref, LivePapers, OpenAlex, PubMed, Unpaywall, find_upon_request
 from research_helper.tools import email_snippets
 
 
@@ -32,13 +33,24 @@ def main(dois):
         for step in paper["tried"]:
             print(f"  tried {step['source']}: {step['result']}")
         print("Full text from:", paper["full_text_source"], paper["source_url"] if paper["full_text_found"] else "")
-        print("Upon request:", (paper["statement"] or "None")[:300])
+        print("Data statement:", (paper["statement"] or "None")[:300])
+        print("Upon request sentence:", find_upon_request(paper["statement"] or paper["text"]))
         for source in paper["sources"]:
             for snippet in email_snippets(source["text"]):
                 print(f"  email [{source['name']}]: {snippet}")
 
 
+def topic_dois(topic, count):
+    found = OpenAlex(config.openalex_key()).search_works(topic, limit=50)
+    return [w["doi"] for w in found["works"] if w["doi"] and w["is_oa"] and not w["pmcid"]][:count]
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         sys.exit(__doc__)
-    main(sys.argv[1:])
+    if sys.argv[1] == "--topic":
+        dois = topic_dois(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 3)
+        print("Papers outside PMC:", dois)
+        main(dois)
+    else:
+        main(sys.argv[1:])

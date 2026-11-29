@@ -106,6 +106,9 @@ class FakeCore:
     def full_text(self, doi):
         return {"text": self.text, "url": "https://core.ac.uk/works/1"} if self.text else None
 
+    def discover(self, doi):
+        return None
+
 
 class FakeUnpaywall:
     def pdf_links(self, doi):
@@ -134,6 +137,17 @@ def test_live_papers_uses_core_then_pdf_and_keeps_every_source():
     assert paper["full_text_source"] == "Open access PDF"
     assert paper["source_url"] == "https://repo.example.edu/paper.pdf"
     assert {"source": "CORE", "result": "no full text"} in paper["tried"]
+
+    class CoreLink(FakeCore):
+        def discover(self, doi):
+            return "https://core.ac.uk/download/1.pdf"
+
+    seen = []
+    papers = LivePapers(FakeOpenAlex(), europe_pmc=NoPMC(), core=CoreLink(None),
+                        download=lambda url: (seen.append(url), (url, "application/pdf", b"%PDF"))[1],
+                        pdf_text=lambda data: pdf_text)
+    assert papers("10.1/econ3")["source_url"] == "https://core.ac.uk/download/1.pdf"
+    assert seen == ["https://core.ac.uk/download/1.pdf"]
 
 
 def test_private_addresses_are_never_fetched():
