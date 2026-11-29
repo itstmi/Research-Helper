@@ -27,8 +27,13 @@ const GROUPS = [
   ["reading", "Being read"], ["found", "Data found"], ["request", "Upon request"], ["none", "No data offered"],
 ];
 function group(c) {
-  return c.data_route || "reading";
+  if (c.data_route) return c.data_route;
+  // Rows saved before data routes existed still land in a group.
+  if (["waiting_reply", "waiting_researcher", "data_received"].includes(c.state)) return "request";
+  return c.state === "closed" ? "none" : "reading";
 }
+// Only web addresses become links, never script or data URLs.
+const safeHref = (url) => (/^https?:\/\//i.test(url || "") ? url : null);
 // For the coloured bar: request papers keep their request state, the others their group.
 function lane(c) {
   return c.data_route === "request" ? c.state : group(c);
@@ -513,12 +518,12 @@ function papersFilter(query) {
 
 function dataLinks(links) {
   return el("ul", { class: "data-links" }, links.map((l) => el("li", {},
-    el("a", { href: l.url, target: "_blank", rel: "noopener" }, l.label),
+    safeHref(l.url) ? el("a", { href: l.url, target: "_blank", rel: "noopener" }, l.label) : el("span", {}, l.label),
     el("span", { class: "faint" }, l.source === "DataCite" ? "registered dataset" : "named in the data statement"))));
 }
 
 function fullTextLink(c) {
-  return c.fulltext_url ? el("a", { class: "faint", href: c.fulltext_url, target: "_blank", rel: "noopener" }, "Free full text") : null;
+  return safeHref(c.fulltext_url) ? el("a", { class: "faint", href: c.fulltext_url, target: "_blank", rel: "noopener" }, "Free full text") : null;
 }
 
 function paperRow(c, links) {
@@ -549,13 +554,8 @@ function searchProgress(review, cases) {
 }
 
 async function papersData(review) {
-  if (!review) return [[], { events: [] }, {}];
-  const [cases, feed] = await Promise.all([api(`/api/reviews/${review.id}/cases`), api(`/api/reviews/${review.id}/events`)]);
-  // Public data links are listed on the page, so fetch them for the papers in that group.
-  const found = cases.filter((c) => group(c) === "found");
-  const details = await Promise.all(found.map((c) => api(`/api/cases/${c.id}`).catch(() => null)));
-  const links = Object.fromEntries(details.filter(Boolean).map((d) => [d.case.id, d.data_links]));
-  return [cases, feed, links];
+  if (!review) return [[], { events: [] }];
+  return Promise.all([api(`/api/reviews/${review.id}/cases`), api(`/api/reviews/${review.id}/events`)]);
 }
 
 async function papersPage(query) {
@@ -573,7 +573,7 @@ async function papersPage(query) {
     slots.progress, slots.chips, slots.list,
   ], side, "papers"));
 
-  const fill = ([all, feed, links]) => {
+  const fill = ([all, feed]) => {
     const wakes = all.filter((c) => group(c) === "request").map((c) => c.next_wake_at).filter(Boolean).sort();
     slots.progress.replaceChildren(searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
     slots.agents.replaceChildren(feed.events.length
@@ -595,7 +595,7 @@ async function papersPage(query) {
       : null;
     slots.chips.replaceChildren(groupChips, stateChips || "");
 
-    const list = (cases) => el("ul", { class: "papers" }, cases.map((c) => paperRow(c, links[c.id])));
+    const list = (cases) => el("ul", { class: "papers" }, cases.map((c) => paperRow(c, c.data_links)));
     let body;
     if (filter.ready) {
       const ready = [...inGroup("found"), ...asked.filter((c) => c.state === "data_received")];

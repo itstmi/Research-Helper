@@ -51,7 +51,7 @@ class Workspace:
 
     def start(self, model, sources=None, web_search=None):
         tools = build_tools(Context(self.db, self.mail, self.files_dir, sources=sources, sandbox=self.sandbox,
-                                    web_search=web_search))
+                                    web_search=web_search), threaded=True)
         self.engine = Engine(self.db, self.mail, tools, model)
 
     async def tick(self):
@@ -337,7 +337,8 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
 @app.get("/api/reviews/{review_id}/cases")
 def cases(review_id: int, space=Depends(workspace), researcher=Depends(current_researcher)):
     owned_review(space, review_id, researcher)
-    return space.db.list_cases(review_id, researcher["id"])
+    return [c | {"data_links": space.db.list_data_links(c["id"]) if c["data_route"] == "found" else []}
+            for c in space.db.list_cases(review_id, researcher["id"])]
 
 
 @app.get("/api/cases/{case_id}")

@@ -204,10 +204,47 @@ def test_web_pages_and_other_papers_must_come_from_our_own_search(tmp_path):
     assert "error" in t["read_web_page"](case, "https://uni.edu.pk/staff/bilal")
     assert "error" in t["read_other_paper"](case, "10.1/newer")
     assert t["find_author_papers"](case, "Bilal Ahmed")["papers"][0]["doi"] == "10.1/newer"
-    ctx.search_results[case].add("https://uni.edu.pk/staff/bilal")
+    db.set_setting(f"case_{case}_allowed", '["https://uni.edu.pk/staff/bilal"]')
     read = t["read_web_page"](case, "https://uni.edu.pk/staff/bilal")
     assert any("bilal@uni.edu.pk" in line for line in read["lines_with_emails"])
     assert not any("fake@x.org" in line for line in read["lines_with_emails"])
     saved = t["record_contact"](case, "bilal@uni.edu.pk", "corresponding", "Bilal Ahmed", "paper")
     assert saved["ok"]
     assert db.list_contacts(case)[0]["source_url"] == "https://uni.edu.pk/staff/bilal"
+
+
+def test_data_route_cannot_close_a_case_that_was_already_asked(tools):
+    db, _, t, case, _ = tools
+    t["read_paper"](case)
+    t["record_contact"](case, "ayesha.rahman@example.org", "corresponding", "Ayesha Rahman", "paper")
+    assert t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)["ok"]
+    assert db.get_case(case)["data_route"] == "request"
+    assert "error" in t["set_data_route"](case, "none", "changed my mind", [])
+    assert t["set_data_route"](case, "request", "keep asking", [])["ok"]
+
+
+def test_old_cases_get_a_group_on_migration(tmp_path):
+    import sqlite3
+    path = tmp_path / "old.db"
+    db = Database(path)
+    researcher = db.add_researcher("a@b.pk", "A")
+    review = db.add_review(researcher, "R")
+    asked, closed = db.add_case(review, "10.1/a"), db.add_case(review, "10.1/b")
+    db.add_message(asked, "out", "Dear", status="sent", subject="s", kind="request")
+    db.update_case(closed, state="closed")
+    with sqlite3.connect(path) as conn:
+        conn.execute("ALTER TABLE cases DROP COLUMN data_route")
+    db = Database(path)
+    assert db.get_case(asked)["data_route"] == "request"
+    assert db.get_case(closed)["data_route"] == "none"
+
+
+def test_threaded_tools_keep_name_signature_and_result(tools):
+    import asyncio
+    import inspect
+    db, mail, _, case, _ = tools
+    threaded = {f.__name__: f for g in build_tools(Context(db, mail, "f"), threaded=True).values() for f in g}
+    read = threaded["read_paper"]
+    assert inspect.iscoroutinefunction(read)
+    assert list(inspect.signature(read).parameters) == ["case_id"]
+    assert read.__doc__ and asyncio.run(read(case))["title"]

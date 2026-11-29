@@ -239,3 +239,29 @@ def test_any_wording_of_on_request_inside_the_statement():
     mdpi = "Data Availability Statement: Data supporting reported results will be made available to the inter- ested researchers upon request."
     assert find_upon_request(mdpi, in_data_statement=True)
     assert find_upon_request("Data Availability Statement: All data are in the paper.", in_data_statement=True) is None
+
+
+def test_review_findings_on_detection():
+    from research_helper.sources import data_host, data_links_in, find_data_statement, find_upon_request, safe_link
+    assert find_upon_request("Data will not be made available on request.", in_data_statement=True) is None
+    assert find_upon_request("The code is available on request; the data are not shared.", in_data_statement=True) is None
+    assert find_upon_request("Data are not publicly available.De-identified excerpts may be provided upon request.",
+                             in_data_statement=True)
+    assert data_host("https://zenodo.org.evil.example/x") is None
+    assert data_host("https://github.com.attacker.io/x") is None
+    assert data_host("https://plos.figshare.com/articles/1") == "Figshare"
+    assert data_host("https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE1") == "GEO"
+    assert data_host("https://www.ncbi.nlm.nih.gov/pubmed/1") is None
+    assert data_host("https://ncbi.nlm.nih.gov/geo/query") == "GEO"
+    assert safe_link("javascript:alert(1)") is None and safe_link("https://a.org/x") == "https://a.org/x"
+    assert data_links_in("Supplementary analyses are available on request.", "10.1/a") == []
+    body = "Barriers to data sharing. Many trials never share.\n\nData Availability Statement: Data on request.\nDeclarations: none"
+    assert find_data_statement(body) == "Data Availability Statement: Data on request."
+    pdf = "Results\nData availability\nThe data are held by the ministry.\nAbbreviations\nRCT randomised trial"
+    assert find_data_statement(pdf) == "Data availability: The data are held by the ministry."
+
+
+def test_unsafe_addresses_never_crash_or_fetch():
+    from research_helper.fetch import public_host
+    for url in ("http://[::1", "http://example.org:99999/x", "http://" + "a" * 70 + ".org/x", "http://example.org:8080/x"):
+        assert public_host(url) is False

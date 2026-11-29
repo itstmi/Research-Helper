@@ -51,6 +51,17 @@ CREATE TABLE IF NOT EXISTS cases (
     UNIQUE (review_id, doi)
 );
 
+-- Texts the contact-finder read for a case beyond the paper (other papers, web pages), kept as the
+-- lines around each email so an address can be checked against them after a restart too.
+CREATE TABLE IF NOT EXISTS case_sources (
+    id INTEGER PRIMARY KEY,
+    case_id INTEGER NOT NULL REFERENCES cases(id),
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    text TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
 -- Public places where a paper's data can be downloaded. The tool never opens or checks these files.
 CREATE TABLE IF NOT EXISTS data_links (
     id INTEGER PRIMARY KEY,
@@ -176,11 +187,19 @@ class Database:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
+            added = set()
             for table, column, ddl in ADDED_COLUMNS:
                 exists = conn.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{table}'").fetchone()
                 if exists and column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
                     conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+                    added.add((table, column))
             conn.executescript(SCHEMA)
+            if ("cases", "data_route") in added:
+                # Cases from before data routes: anything with an email out was a request, a closed case
+                # without one offered no data. The rest is decided when the orchestrator next wakes it.
+                conn.execute("UPDATE cases SET data_route = 'request' WHERE id IN "
+                             "(SELECT case_id FROM messages WHERE direction = 'out')")
+                conn.execute("UPDATE cases SET data_route = 'none' WHERE data_route IS NULL AND state = 'closed'")
 
     @contextmanager
     def connect(self):
@@ -365,6 +384,16 @@ class Database:
         with self.connect() as conn:
             conn.execute("INSERT OR IGNORE INTO data_links (case_id, url, label, source, created_at) VALUES (?, ?, ?, ?, ?)",
                          (case_id, url, label, source, self._stamp()))
+
+    def add_case_source(self, case_id, name, url, text):
+        with self.connect() as conn:
+            conn.execute("INSERT INTO case_sources (case_id, name, url, text, created_at) VALUES (?, ?, ?, ?, ?)",
+                         (case_id, name, url, text, self._stamp()))
+
+    def list_case_sources(self, case_id):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT name, url, text FROM case_sources WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
+        return [dict(r) for r in rows]
 
     def list_data_links(self, case_id):
         with self.connect() as conn:
@@ -588,7 +617,7 @@ class Database:
         """Remove every other researcher's records. Used once when the old shared sandbox is split."""
         others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
         with self.connect() as conn:
-            for table in ("events", "sandbox_queue", "files", "messages", "contacts", "data_links"):
+            for table in ("events", "sandbox_queue", "files", "messages", "contacts", "data_links", "case_sources"):
                 conn.execute(f"DELETE FROM {table} WHERE case_id IN ({others})", (researcher_id,))
             conn.execute(f"DELETE FROM cases WHERE id IN ({others})", (researcher_id,))
             conn.execute("DELETE FROM events WHERE review_id IN (SELECT id FROM reviews WHERE researcher_id != ?)",

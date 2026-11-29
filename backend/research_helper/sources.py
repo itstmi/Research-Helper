@@ -1,6 +1,7 @@
 import re
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -28,8 +29,8 @@ DATA_DOI_PREFIXES = {
 }
 _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.IGNORECASE)
 _DOI_IN_TEXT_RE = re.compile(r"\b(10\.\d{4,9}/[^\s<>\"')\]]+)", re.IGNORECASE)
-_IN_PAPER_RE = re.compile(r"\b(supplementary|supporting\s+information|within\s+the\s+(?:paper|article|manuscript)|"
-                          r"included\s+in\s+(?:this|the)\s+(?:published\s+)?(?:article|paper))", re.IGNORECASE)
+_IN_PAPER_RE = re.compile(r"\b(?:(?:in|within)\s+(?:this|the)\s+(?:published\s+)?(?:article|paper|manuscript)"
+                          r"|(?:supplementary|supporting)\s+(?:information|materials?|files?|data|tables?))", re.IGNORECASE)
 TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 
 UPON_REQUEST_PATTERNS = [
@@ -250,20 +251,30 @@ def parse_jats(xml_text):
     }
 
 
-_STATEMENT_RE = re.compile(
-    r"(data\s+availability(?:\s+statement)?|availability\s+of\s+data(?:\s+and\s+materials?)?|data\s+sharing(?:\s+statement)?"
-    r"|data\s+access(?:ibility)?\s+statement)\s*(?::|\.|\n)\s*(.{3,600}?)(?=\n\s*\n|\b(?:acknowledg|funding|conflicts?\s+of|"
-    r"competing\s+interests|author\s+contributions|references|ethics|institutional\s+review)|$)",
-    re.IGNORECASE | re.DOTALL)
+_HEADING = (r"(?:data\s+availability(?:\s+statement)?|availability\s+of\s+data(?:\s+and\s+materials?)?"
+            r"|data\s+sharing(?:\s+statement)?|data\s+access(?:ibility)?\s+statement)")
+# A heading counts when a colon follows it, or when it starts a line (a section title in a PDF).
+_STATEMENT_RE = re.compile(rf"(?:({_HEADING})\s*:|^[ \t]*(?:\d+(?:\.\d+)*\.?\s*)?({_HEADING})[ \t]*\.?[ \t]*$|^[ \t]*({_HEADING})[ \t]*\.?[ \t]+(?=[A-Z]))",
+                           re.IGNORECASE | re.MULTILINE)
+_STATEMENT_END_RE = re.compile(
+    r"\n\s*\n|\b(?:acknowledg|funding|conflicts?\s+of|competing\s+interests|author\s+contributions|references\b|"
+    r"ethics|institutional\s+review|abbreviations|declarations?\b|consent\s+for|disclosure|keywords|orcid\b|"
+    r"supplementary\s+materials?\s*:|appendix)", re.IGNORECASE)
+_NEGATION_RE = re.compile(r"\b(?:not|no|never|cannot|can't|won't|unavailable)\b", re.IGNORECASE)
+_CODE_ONLY_RE = re.compile(r"\b(?:code|software|scripts?|syntax|programs?|questionnaires?|materials?|protocols?)\b", re.IGNORECASE)
 _DATA_WORD_RE = re.compile(r"\b(data|dataset|datasets|data\s*sets|raw\s+files?|materials?)\b", re.IGNORECASE)
 
 
 def find_data_statement(text):
     """The data availability statement in plain text (PDFs, repository text), if the paper has one."""
-    for match in _STATEMENT_RE.finditer(text or ""):
-        body = " ".join(match.group(2).split())
+    text = text or ""
+    for match in _STATEMENT_RE.finditer(text):
+        heading = next(g for g in match.groups() if g)
+        rest = text[match.end():match.end() + 700]
+        stop = _STATEMENT_END_RE.search(rest)
+        body = " ".join((rest[:stop.start()] if stop and stop.start() >= 3 else rest[:500]).split())
         if len(body) >= 3:
-            return f"{' '.join(match.group(1).split())}: {body}"
+            return f"{' '.join(heading.split())}: {body}"
     return None
 
 
@@ -272,6 +283,32 @@ def parse_tei(xml_text):
     root = ET.fromstring(xml_text)
     return "\n".join(" ".join("".join(node.itertext()).split()) for node in root.iter()
                      if isinstance(node.tag, str) and node.tag.split("}")[-1] in ("titleStmt", "author", "p", "head", "note", "email"))
+
+
+def _clauses(text):
+    """Sentences and clauses. A full stop inside a number, DOI or web address does not split."""
+    return [c for c in re.split(r"(?<![0-9/])[.;](?=\s|[A-Z]|$)|\n", text or "") if c.strip()]
+
+
+def data_host(url):
+    """The repository a URL belongs to, matched on the real host name (zenodo.org.evil.example is not Zenodo)."""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    for entry, name in DATA_HOSTS.items():
+        domain, _, path = entry.partition("/")
+        if (host == domain or host.endswith("." + domain)) and parts.path.lower().startswith("/" + path if path else ""):
+            return name
+    return None
+
+
+def safe_link(url):
+    """Only http(s) links ever reach the researcher's page."""
+    return url if isinstance(url, str) and url.lower().startswith(("https://", "http://")) else None
 
 
 def data_links_in(statement, article_doi):
@@ -288,16 +325,15 @@ def data_links_in(statement, article_doi):
     text = statement or ""
     for raw in _URL_RE.findall(text):
         url = raw.rstrip(".,;")
-        host = url.split("//", 1)[1].lower()
-        for domain, name in DATA_HOSTS.items():
-            if host.startswith(domain) or host.startswith("www." + domain):
-                add(url, name, "data statement")
+        name = data_host(url)
+        if name:
+            add(url, name, "data statement")
     for raw in _DOI_IN_TEXT_RE.findall(text):
         doi = raw.rstrip(".,;").lower()
         name = DATA_DOI_PREFIXES.get(doi.split("/", 1)[0])
         if name and doi != normalise_doi(article_doi):
             add(f"https://doi.org/{doi}", name, "data statement")
-    if _IN_PAPER_RE.search(text):
+    if any(_IN_PAPER_RE.search(c) and _DATA_WORD_RE.search(c) and not _NEGATION_RE.search(c) for c in _clauses(text)):
         add(f"https://doi.org/{normalise_doi(article_doi)}", "In the paper or its supplementary files", "data statement")
     return links
 
@@ -386,15 +422,21 @@ class WebSearch:
 def find_upon_request(text, in_data_statement=False):
     """A sentence offering data on request. Offers of other things (code, coefficients) do not count,
     unless the text is the paper's data availability statement, where every offer is about data."""
-    if in_data_statement and _ON_REQUEST_RE.search(text or ""):
-        return " ".join(text.split())
+    if in_data_statement:
+        # Each clause on its own: "The code is available on request; the data are not shared" is not an offer of data.
+        for clause in _clauses(text):
+            if (_ON_REQUEST_RE.search(clause) and not _NEGATION_RE.search(clause)
+                    and not (_CODE_ONLY_RE.search(clause) and not _DATA_WORD_RE.search(clause))):
+                return " ".join(text.split())
+        return None
     for match in _UPON_REQUEST_RE.finditer(text or ""):
         start = max(0, match.start() - 200)
         end = min(len(text), match.end() + 100)
         # The sentence that holds the match must talk about data.
         sentence_start = max(text.rfind(".", start, match.start()), text.rfind("\n", start, match.start())) + 1
         sentence_end = min([i for i in (text.find(".", match.end()), text.find("\n", match.end())) if i != -1] or [end])
-        if in_data_statement or _DATA_WORD_RE.search(text[sentence_start:sentence_end]):
+        sentence = text[sentence_start:sentence_end]
+        if _DATA_WORD_RE.search(sentence) and not _NEGATION_RE.search(sentence):
             return " ".join(text[start:end].split())
     return None
 
@@ -597,7 +639,7 @@ class LivePapers:
                 tried.append({"source": "DataCite", "result": failure(error)})
         # A link the researcher can open: the free copy we read, or the paper's own page.
         readable = paper["full_text_found"] and paper["full_text_source"] != "OpenAlex copy"
-        paper["fulltext_url"] = paper["source_url"] if readable else (work.get("oa_url") or f"https://doi.org/{doi}")
+        paper["fulltext_url"] = safe_link(paper["source_url"] if readable else work.get("oa_url")) or f"https://doi.org/{doi}"
         paper["fulltext_is_free"] = bool(readable or work.get("oa_url"))
         return paper
 

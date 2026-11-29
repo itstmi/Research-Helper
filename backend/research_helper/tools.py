@@ -1,4 +1,7 @@
 """Tools the agents call. Rules live here so a wrong agent decision is stopped in code."""
+import asyncio
+import functools
+import inspect
 import json
 import re
 from datetime import timedelta
@@ -37,10 +40,6 @@ class Context:
         self.sandbox = sandbox
         self.web_search = web_search  # async query -> [{url, title}], live only
         self.download = download or fetch.download
-        # Extra texts the contact-finder read for a case (other papers, web pages). An address is only
-        # saved when it is written in the paper or in one of these.
-        self.extra = {}
-        self.search_results = {}
 
 
 def _paper(ctx, case):
@@ -78,7 +77,22 @@ def _sources(paper):
     return paper.get("sources") or [{"name": "paper", "url": paper["source_url"], "text": paper["text"]}]
 
 
-def build_tools(ctx):
+def _in_thread(fn):
+    """The same tool for ADK, run off the event loop so a slow source does not stall other papers."""
+    @functools.wraps(fn)
+    async def run(*args, **kwargs):
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    return run
+
+
+def build_tools(ctx, threaded=False):
+    tools = _build_tools(ctx)
+    if not threaded:
+        return tools
+    return {name: [t if inspect.iscoroutinefunction(t) else _in_thread(t) for t in group] for name, group in tools.items()}
+
+
+def _build_tools(ctx):
     db = ctx.db
 
     def log(case_id, agent, action, detail):
@@ -150,7 +164,15 @@ def build_tools(ctx):
         wake = None
         if step != "closed" and state not in ("closed", "data_received"):
             wake = (db.now() + timedelta(hours=max(wake_in_hours, 0))).isoformat(timespec="seconds")
-        db.update_case(case_id, step=step, state=state, next_wake_at=wake)
+        fields = {"step": step, "state": state, "next_wake_at": wake}
+        if case["data_route"] is None:
+            # A case must always land in a group: written to means request, closed without an email means none.
+            asked = any(m["direction"] == "out" for m in db.list_messages(case_id))
+            if asked:
+                fields["data_route"] = "request"
+            elif state == "closed":
+                fields["data_route"] = "none"
+        db.update_case(case_id, **fields)
         log(case_id, "orchestrator", "next_step", {"step": step, "state": state, "wake_at": wake, "reason": reason})
         return {"ok": True, "step": step, "state": state, "wake_at": wake}
 
@@ -171,6 +193,11 @@ def build_tools(ctx):
             return {"error": "Only use links from data_links in read_paper", "not_allowed": unknown}
         if route == "found" and not link_urls:
             return {"error": "A found route needs at least one link to the data"}
+        asked = any(m["direction"] == "out" for m in db.list_messages(case_id))
+        if route != "request" and (asked or case["state"] not in ("working", "new")):
+            return {"error": "Authors have already been written to for this case. Keep route request and save any links."}
+        if case["data_route"] and case["data_route"] != route:
+            return {"error": f"The route is already {case['data_route']}. Only links can be added to it."}
         for url in link_urls:
             link = offered[url.lower()]
             db.add_data_link(case_id, link["url"], link["label"], link["source"])
@@ -183,8 +210,17 @@ def build_tools(ctx):
 
     # Contact-finder
 
+    # Only what our own searches returned may be read, and an address is only saved when it is written in
+    # the paper or in a text read here. Both lists live in the database, so a restart keeps them.
     def _remember(case_id, name, url, text):
-        ctx.extra.setdefault(case_id, []).append({"name": name, "url": url, "text": text})
+        db.add_case_source(case_id, name, url, "\n".join(email_snippets(text)))
+
+    def _allow(case_id, values):
+        key = f"case_{case_id}_allowed"
+        db.set_setting(key, json.dumps(sorted(set(json.loads(db.get_setting(key, "[]"))) | set(values))))
+
+    def _allowed(case_id, value):
+        return value in set(json.loads(db.get_setting(f"case_{case_id}_allowed", "[]")))
 
     def find_author_papers(case_id: int, author_name: str) -> dict:
         """The author's newest open access papers (for a newer email when the paper's address bounced or none
@@ -202,14 +238,14 @@ def build_tools(ctx):
             works = ctx.sources.author_works(author["openalex_id"], case["doi"])
         except Exception as error:
             return {"error": f"Lookup failed: {type(error).__name__}"}
-        ctx.search_results.setdefault(case_id, set()).update(w["doi"] for w in works)
+        _allow(case_id, [w["doi"] for w in works])
         log(case_id, "contact_finder", "author_papers", {"author": author_name, "found": len(works)})
         return {"papers": works}
 
     def read_other_paper(case_id: int, doi: str) -> dict:
         """Read one paper returned by find_author_papers and list every email written in it with its context."""
         doi = doi.strip().lower()
-        if doi not in ctx.search_results.get(case_id, set()):
+        if not _allowed(case_id, doi):
             return {"error": "Only papers returned by find_author_papers for this case can be read"}
         other = ctx.sources(doi)
         if not other:
@@ -229,7 +265,7 @@ def build_tools(ctx):
             pages = await ctx.web_search(query)
         except Exception as error:
             return {"error": f"Search failed: {type(error).__name__}"}
-        ctx.search_results.setdefault(case_id, set()).update(p["url"] for p in pages)
+        _allow(case_id, [p["url"] for p in pages])
         log(case_id, "contact_finder", "web_search", {"query": query, "pages": len(pages)})
         return {"pages": pages[:8]}
 
@@ -237,7 +273,7 @@ def build_tools(ctx):
         """Open one page returned by web_search and list every email written on it with its context."""
         from research_helper.fetch import FetchError
 
-        if url not in ctx.search_results.get(case_id, set()):
+        if not _allowed(case_id, url):
             return {"error": "Only pages returned by web_search for this case can be read"}
         try:
             final_url, content_type, data = ctx.download(url, max_bytes=5 * 1024 * 1024)
@@ -262,7 +298,7 @@ def build_tools(ctx):
             source_text, source_url = (editor or ""), f"journal://{paper['journal']}"
         else:
             # The address must be written in one of the texts we fetched; the matching one is kept as evidence.
-            texts = _sources(paper) + ctx.extra.get(case_id, [])
+            texts = _sources(paper) + db.list_case_sources(case_id)
             match = next((src for src in texts if email_in_source(email, src["text"])), None)
             source_text, source_url = (match["text"], match["url"]) if match else ("", paper["source_url"])
         if role not in {"corresponding", "coauthor", "editor"}:
@@ -297,6 +333,8 @@ def build_tools(ctx):
         researcher = db.get_researcher_for_case(case_id)
         contact = next((c for c in db.list_contacts(case_id) if c["email"] == contact_email.lower()), None)
         problems = check_email(db, case_id, researcher, contact, kind, body)
+        if not problems and db.get_case(case_id)["data_route"] is None:
+            db.update_case(case_id, data_route="request")
         if problems:
             log(case_id, "correspondence", "email_blocked", {"to": contact_email, "kind": kind, "problems": problems})
             return {"error": "Email not sent", "problems": problems}
