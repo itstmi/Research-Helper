@@ -291,8 +291,9 @@ class Core:
 
     def full_text(self, doi):
         doi = normalise_doi(doi)
-        response = self.client.get(f"{CORE_URL}/search/works", headers=self.headers,
-                                   params={"q": f'doi:"{doi}"', "limit": 5})
+        # CORE answers /search/works with a redirect to the address with a trailing slash.
+        response = self.client.get(f"{CORE_URL}/search/works/", headers=self.headers,
+                                   params={"q": f'doi:"{doi}"', "limit": 5}, follow_redirects=True)
         if response.status_code in (404, 429):
             return None
         response.raise_for_status()
@@ -305,7 +306,8 @@ class Core:
 
     def discover(self, doi):
         """CORE's own lookup of a full text link for a DOI, searching CORE and outside sources."""
-        response = self.client.post(f"{CORE_URL}/discover", headers=self.headers, json={"doi": normalise_doi(doi)})
+        response = self.client.post(f"{CORE_URL}/discover", headers=self.headers, json={"doi": normalise_doi(doi)},
+                                    follow_redirects=True)
         if response.status_code in (404, 429):
             return None
         response.raise_for_status()
