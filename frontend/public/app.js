@@ -314,7 +314,7 @@ async function newReviewPage() {
       el("textarea", { name: "topic", rows: 3, maxlength: 300, placeholder: "Vitamin D supplementation and sputum conversion in adults with pulmonary TB" })),
     el("label", {}, "How many papers the agents should find (1 to 100)",
       el("input", { name: "paper_target", type: "number", min: 1, max: 100, value: 25 })),
-    sandbox() ? el("p", { class: "muted small" }, "The sandbox holds ten made-up health papers, so here the paper finder searches only those. A live review searches real papers in every field for any topic") : null);
+    sandbox() ? el("p", { class: "muted small" }, "The sandbox is a test lab with made-up papers in eight fields: health, AI, agriculture, economics, education, environment, engineering and social science. The paper finder searches only those here. A live review searches real papers in every field for any topic") : null);
   const listFields = el("div", { class: "stack" },
     sandbox() ? el("p", { class: "muted small" }, "The sandbox uses its own made-up papers, so there is nothing to paste.")
       : el("label", {}, "DOIs of your papers, one per line (up to 100)",
@@ -373,7 +373,7 @@ async function newReviewPage() {
   ];
   show(withSide([
     head(sandbox() ? "New sandbox review" : "New review", sandbox()
-      ? "Ten made-up papers and authors, each one showing a different case. Nobody real is emailed"
+      ? "Made-up papers and authors in eight fields, each author showing a different kind of reply. Nobody real is emailed"
       : "Start from a topic or from the papers you already have", review ? reviewPicker(review) : null),
     el("section", { class: "panel start" }, form),
   ], side, "new"));

@@ -1,139 +1,298 @@
-"""Made-up papers and authors for sandbox mode. No real person is ever emailed.
+"""Made-up papers and authors for sandbox mode, a test lab. No real person is ever emailed.
 
 Every address uses example.org, a domain reserved for documentation.
-Each corresponding author follows one scenario so the demo shows every
-kind of reply the agents must handle. Paper 9 has public data and paper 10 offers none,
-so the demo also shows the papers that need no email.
+The papers cover eight fields so a demo works for most topics. In every field some papers
+offer data on request (each corresponding author follows one reply scenario), one has public
+data and one offers none, so the demo shows every group and every kind of reply.
 """
 
-PAPERS = [
-    {
-        "doi": "10.5555/sandbox.001",
-        "title": "Vitamin D supplementation and sputum conversion in pulmonary tuberculosis: a randomised trial in Lahore",
-        "journal": "Sandbox Journal of Respiratory Medicine",
-        "year": 2025,
-        "statement": "The datasets used and analysed during the current study are available from the corresponding author on reasonable request.",
-        "authors": [
-            {"name": "Ayesha Rahman", "email": "ayesha.rahman@example.org", "corresponding": True, "scenario": "yes"},
-            {"name": "Imran Qureshi", "email": "imran.qureshi@example.org", "corresponding": False, "scenario": "yes"},
-        ],
-        "reported": {"participants": 120, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.002",
-        "title": "Zinc as adjunct therapy for childhood pneumonia in rural Sindh",
-        "journal": "Sandbox Paediatrics",
-        "year": 2024,
-        "statement": "Data are available upon request.",
-        "authors": [
-            {"name": "Bilal Ahmed", "email": "bilal.ahmed@example.org", "corresponding": True, "scenario": "partial"},
-        ],
-        "reported": {"participants": 200, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.003",
-        "title": "Metformin and glycaemic control in South Asian adults with prediabetes",
-        "journal": "Sandbox Diabetes Research",
-        "year": 2023,
-        "statement": "Individual participant data may be shared upon reasonable request to the corresponding author, subject to a data use agreement.",
-        "authors": [
-            {"name": "Sana Malik", "email": "sana.malik@example.org", "corresponding": True, "scenario": "dua"},
-        ],
-        "reported": {"participants": 340, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.004",
-        "title": "Community health workers and hypertension control in Khyber Pakhtunkhwa",
-        "journal": "Sandbox Public Health",
-        "year": 2024,
-        "statement": "Data can be obtained from the authors on request.",
-        "authors": [
-            {"name": "Omar Farooq", "email": "omar.farooq@example.org", "corresponding": True, "scenario": "bounce"},
-            {"name": "Hina Javed", "email": "hina.javed@example.org", "corresponding": False, "scenario": "yes"},
-        ],
-        "reported": {"participants": 450, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.005",
-        "title": "Iron folic acid versus multiple micronutrients in pregnancy: a Karachi cohort",
-        "journal": "Sandbox Maternal Health",
-        "year": 2025,
-        "statement": "The data that support the findings of this study are available from the corresponding author upon reasonable request.",
-        "authors": [
-            {"name": "Nadia Hussain", "email": "nadia.hussain@example.org", "corresponding": True, "scenario": "silent"},
-            {"name": "Tariq Mehmood", "email": "tariq.mehmood@example.org", "corresponding": False, "scenario": "coauthor_has_it"},
-        ],
-        "reported": {"participants": 600, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.006",
-        "title": "Mindfulness training and exam anxiety in medical students",
-        "journal": "Sandbox Medical Education",
-        "year": 2023,
-        "statement": "Data are available on request from the corresponding author.",
-        "authors": [
-            {"name": "Fatima Zaidi", "email": "fatima.zaidi@example.org", "corresponding": True, "scenario": "protocol"},
-        ],
-        "reported": {"participants": 90, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.007",
-        "title": "Probiotics for antibiotic-associated diarrhoea in hospitalised adults",
-        "journal": "Sandbox Gastroenterology",
-        "year": 2022,
-        "statement": "Data are available from the corresponding author upon reasonable request.",
-        "authors": [
-            {"name": "Kamran Shah", "email": "kamran.shah@example.org", "corresponding": True, "scenario": "refuse"},
-        ],
-        "reported": {"participants": 150, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.008",
-        "title": "Yoga and lower back pain in office workers in Islamabad",
-        "journal": "Sandbox Physiotherapy",
-        "year": 2024,
-        "statement": "The data are available from the authors upon request.",
-        "authors": [
-            {"name": "Zainab Abbas", "email": "zainab.abbas@example.org", "corresponding": True, "scenario": "ooo_then_yes"},
-        ],
-        "reported": {"participants": 80, "arms": 2},
-    },
-    {
-        "doi": "10.5555/sandbox.009",
-        "title": "Salt reduction counselling and blood pressure in primary care in Multan",
-        "journal": "Sandbox Public Health",
-        "year": 2025,
-        "statement": "The anonymised participant data are openly available in the Sandbox Data Repository.",
-        "authors": [
-            {"name": "Asad Raza", "email": "asad.raza@example.org", "corresponding": True, "scenario": "yes"},
-        ],
-        "reported": {"participants": 210, "arms": 2},
+import re
+
+FIELDS = {
+    "health": "health medicine medical clinical patients disease hospital nutrition public trial treatment therapy",
+    "ai": "artificial intelligence machine learning deep neural model models algorithm language chatbot "
+          "vision computer automation prediction",
+    "agriculture": "agriculture agricultural farming farmers farms crops crop yield soil irrigation wheat rice cotton "
+                   "livestock food",
+    "economics": "economics economic finance financial income poverty households markets firms labour employment "
+                 "growth inflation",
+    "education": "education educational schools school students pupils teachers learning teaching universities "
+                 "literacy enrolment",
+    "environment": "environment environmental climate pollution water forests ecology emissions waste weather "
+                   "floods heat biodiversity",
+    "engineering": "engineering computer science software energy electricity power materials construction "
+                   "networks systems security computing",
+    "social": "social society sociology gender women youth migration community survey politics media culture "
+              "behaviour",
+}
+
+# Column kinds: id:<prefix>, group (the study groups), int:a-b, float:a-b, cat:x|y|z
+HEALTH_COLUMNS = [("participant_id", "id:P"), ("arm", "group"), ("age", "int:30-69"), ("sex", "cat:F|M"),
+                  ("outcome", "int:0-2")]
+
+
+def _paper(number, field, title, journal, year, statement, authors, unit, rows, groups, methods, columns=None,
+           dataset=None):
+    paper = {
+        "doi": f"10.5555/sandbox.{number:03d}", "field": field, "title": title, "journal": journal, "year": year,
+        "statement": statement, "authors": authors, "methods": methods,
+        "reported": {"unit": unit, "rows": rows, "groups": groups},
+        "columns": columns or HEALTH_COLUMNS,
+    }
+    if dataset:
         # A made-up dataset record, the way DataCite links a dataset to its article.
-        "datasets": [{"url": "https://data.example.org/sandbox-009", "label": "Sandbox Data Repository: salt reduction trial data",
-                      "source": "DataCite"}],
-    },
-    {
-        "doi": "10.5555/sandbox.010",
-        "title": "School breakfast and attention in primary pupils in Quetta",
-        "journal": "Sandbox Paediatrics",
-        "year": 2023,
-        "statement": "Not applicable.",
-        "authors": [
-            {"name": "Mehwish Kakar", "email": "mehwish.kakar@example.org", "corresponding": True, "scenario": "yes"},
-        ],
-        "reported": {"participants": 160, "arms": 2},
-    },
+        paper["datasets"] = [{"url": f"https://data.example.org/sandbox-{number:03d}",
+                              "label": f"Sandbox Data Repository: {dataset}", "source": "DataCite"}]
+    return paper
+
+
+def _author(name, scenario, corresponding=True):
+    email = name.lower().replace(" ", ".") + "@example.org"
+    return {"name": name, "email": email, "corresponding": corresponding, "scenario": scenario}
+
+
+def _trial(participants, arms=2):
+    return f"{participants} participants were randomised to {arms} arms."
+
+
+PUBLIC = "The anonymised data are openly available in the Sandbox Data Repository."
+
+PAPERS = [
+    # Health
+    _paper(1, "health", "Vitamin D supplementation and sputum conversion in pulmonary tuberculosis: a randomised trial in Lahore",
+           "Sandbox Journal of Respiratory Medicine", 2025,
+           "The datasets used and analysed during the current study are available from the corresponding author on reasonable request.",
+           [_author("Ayesha Rahman", "yes"), _author("Imran Qureshi", "yes", False)], "participants", 120, 2, _trial(120)),
+    _paper(2, "health", "Zinc as adjunct therapy for childhood pneumonia in rural Sindh", "Sandbox Paediatrics", 2024,
+           "Data are available upon request.", [_author("Bilal Ahmed", "partial")], "participants", 200, 2, _trial(200)),
+    _paper(3, "health", "Metformin and glycaemic control in South Asian adults with prediabetes",
+           "Sandbox Diabetes Research", 2023,
+           "Individual participant data may be shared upon reasonable request to the corresponding author, subject to a data use agreement.",
+           [_author("Sana Malik", "dua")], "participants", 340, 2, _trial(340)),
+    _paper(4, "health", "Community health workers and hypertension control in Khyber Pakhtunkhwa", "Sandbox Public Health", 2024,
+           "Data can be obtained from the authors on request.",
+           [_author("Omar Farooq", "bounce"), _author("Hina Javed", "yes", False)], "participants", 450, 2, _trial(450)),
+    _paper(5, "health", "Iron folic acid versus multiple micronutrients in pregnancy: a Karachi cohort", "Sandbox Maternal Health", 2025,
+           "The data that support the findings of this study are available from the corresponding author upon reasonable request.",
+           [_author("Nadia Hussain", "silent"), _author("Tariq Mehmood", "coauthor_has_it", False)],
+           "participants", 600, 2, _trial(600)),
+    _paper(6, "health", "Mindfulness training and exam anxiety in medical students", "Sandbox Medical Education", 2023,
+           "Data are available on request from the corresponding author.", [_author("Fatima Zaidi", "protocol")],
+           "participants", 90, 2, _trial(90)),
+    _paper(7, "health", "Probiotics for antibiotic-associated diarrhoea in hospitalised adults", "Sandbox Gastroenterology", 2022,
+           "Data are available from the corresponding author upon reasonable request.", [_author("Kamran Shah", "refuse")],
+           "participants", 150, 2, _trial(150)),
+    _paper(8, "health", "Yoga and lower back pain in office workers in Islamabad", "Sandbox Physiotherapy", 2024,
+           "The data are available from the authors upon request.", [_author("Zainab Abbas", "ooo_then_yes")],
+           "participants", 80, 2, _trial(80)),
+    _paper(9, "health", "Salt reduction counselling and blood pressure in primary care in Multan", "Sandbox Public Health", 2025,
+           PUBLIC, [_author("Asad Raza", "yes")], "participants", 210, 2, _trial(210),
+           dataset="salt reduction trial data"),
+    _paper(10, "health", "School breakfast and attention in primary pupils in Quetta", "Sandbox Paediatrics", 2023,
+           "Not applicable.", [_author("Mehwish Kakar", "yes")], "participants", 160, 2, _trial(160)),
+
+    # Artificial intelligence
+    _paper(11, "ai", "Fine-tuning a speech recognition model for Urdu customer service calls", "Sandbox Journal of AI Applications", 2025,
+           "The transcribed audio data are available from the corresponding author upon reasonable request.",
+           [_author("Usman Tariq", "yes")], "audio clips", 400, 2,
+           "400 audio clips were transcribed by a baseline model and by the fine-tuned model.",
+           [("clip_id", "id:C"), ("model", "group"), ("duration_s", "float:3-45"), ("word_error_rate", "float:0.05-0.40")]),
+    _paper(12, "ai", "Deep learning detection of wheat rust from smartphone images in Punjab", "Sandbox Machine Vision", 2024,
+           PUBLIC, [_author("Rabia Saleem", "yes")], "images", 2400, 3,
+           "2400 leaf images were labelled as healthy, leaf rust or stripe rust.",
+           [("image_id", "id:I"), ("label", "group"), ("district", "cat:Okara|Sahiwal|Bahawalnagar"), ("confidence", "float:0.5-1.0")],
+           dataset="wheat rust leaf images"),
+    _paper(13, "ai", "Large language model tutors and mathematics scores in Karachi secondary schools", "Sandbox Learning Technologies", 2025,
+           "Data are available upon request.", [_author("Danish Iqbal", "partial")], "students", 180, 2,
+           "180 students were randomised to an AI tutor or usual homework.",
+           [("student_id", "id:S"), ("group", "group"), ("grade", "int:8-10"), ("maths_score", "int:20-100")]),
+    _paper(14, "ai", "Fairness of machine learning credit scoring for microfinance borrowers", "Sandbox Journal of AI Ethics", 2024,
+           "Loan level data may be shared upon reasonable request, subject to a data use agreement with the lender.",
+           [_author("Mariam Siddiqui", "dua")], "borrowers", 500, 2,
+           "500 loan applications were scored by a logistic model and a gradient boosting model.",
+           [("borrower_id", "id:B"), ("model", "group"), ("gender", "cat:F|M"), ("score", "float:300-850")]),
+    _paper(15, "ai", "Explaining transformer models for Urdu sentiment analysis", "Sandbox Journal of AI Applications", 2023,
+           "Data sharing is not applicable to this article as no new data were created.",
+           [_author("Hamza Akhtar", "yes")], "sentences", 0, 1, "Published models were compared on existing benchmarks."),
+
+    # Agriculture
+    _paper(16, "agriculture", "Drip irrigation and cotton yield on smallholder farms in South Punjab", "Sandbox Journal of Agronomy", 2025,
+           "The farm survey data are available from the corresponding author upon reasonable request.",
+           [_author("Naveed Anjum", "silent"), _author("Saima Bukhari", "coauthor_has_it", False)], "farms", 240, 2,
+           "240 farms were assigned to drip or flood irrigation for two seasons.",
+           [("farm_id", "id:F"), ("irrigation", "group"), ("area_acres", "float:1-12"), ("yield_kg_acre", "int:600-1400")]),
+    _paper(17, "agriculture", "Zero tillage wheat after rice in Sheikhupura", "Sandbox Crop Science", 2024,
+           "Data are available from the authors on request.", [_author("Ali Raza", "yes")], "plots", 160, 2,
+           "160 plots were sown with zero tillage or conventional tillage.",
+           [("plot_id", "id:PL"), ("tillage", "group"), ("sowing_day", "int:300-340"), ("yield_t_ha", "float:2.5-5.5")]),
+    _paper(18, "agriculture", "Biochar and soil fertility in saline soils of Faisalabad", "Sandbox Soil Research", 2025,
+           PUBLIC, [_author("Shazia Naz", "yes")], "soil samples", 120, 3,
+           "120 soil samples were taken from plots with no biochar, low and high biochar.",
+           [("sample_id", "id:SS"), ("treatment", "group"), ("ph", "float:7.5-9.5"), ("organic_carbon", "float:0.2-1.5")],
+           dataset="biochar saline soil samples"),
+    _paper(19, "agriculture", "Mobile phone advisory and adoption of certified seed by farmers in Sindh", "Sandbox Agricultural Extension", 2023,
+           "Data are available from the corresponding author upon reasonable request.", [_author("Jawad Memon", "refuse")],
+           "farmers", 300, 2, "300 farmers were randomised to voice message advice or no advice.",
+           [("farmer_id", "id:FM"), ("group", "group"), ("land_acres", "float:1-25"), ("adopted", "cat:yes|no")]),
+    _paper(20, "agriculture", "A review of laser land levelling and water savings in South Asia", "Sandbox Journal of Agronomy", 2024,
+           "Data sharing does not apply to this article.", [_author("Kiran Shahid", "yes")], "studies", 0, 1,
+           "Published field studies were reviewed."),
+
+    # Economics
+    _paper(21, "economics", "Microfinance and women's business income in Gilgit-Baltistan", "Sandbox Development Economics", 2024,
+           "Household data may be shared upon reasonable request, subject to a data use agreement.",
+           [_author("Sadia Karim", "dua")], "households", 420, 2,
+           "420 households were surveyed, half with a microfinance loan.",
+           [("household_id", "id:H"), ("loan", "group"), ("members", "int:2-11"), ("monthly_income_pkr", "int:15000-120000")]),
+    _paper(22, "economics", "Remittances and household education spending in Punjab", "Sandbox Journal of Economics", 2025,
+           "The data that support the findings are available from the corresponding author upon request.",
+           [_author("Faisal Mahmood", "yes")], "households", 600, 2,
+           "600 households were compared with and without a migrant member.",
+           [("household_id", "id:H"), ("remittance", "group"), ("children", "int:0-6"), ("education_spend_pkr", "int:0-40000")]),
+    _paper(23, "economics", "Electricity load shedding and productivity of small firms in Faisalabad", "Sandbox Industrial Economics", 2023,
+           "Data are available from the authors upon request.", [_author("Waqas Butt", "ooo_then_yes")], "firms", 150, 2,
+           "150 small firms were surveyed in high and low outage areas.",
+           [("firm_id", "id:FR"), ("outage_area", "group"), ("workers", "int:3-60"), ("output_per_worker", "float:10-90")]),
+    _paper(24, "economics", "Cash transfers and child labour in rural Khyber Pakhtunkhwa", "Sandbox Development Economics", 2025,
+           PUBLIC, [_author("Shahid Khan", "yes")], "households", 800, 2,
+           "800 households were compared by cash transfer status.",
+           [("household_id", "id:H"), ("transfer", "group"), ("children", "int:1-7"), ("child_works", "cat:yes|no")],
+           dataset="cash transfer household survey"),
+    _paper(25, "economics", "Inflation expectations of urban households: a theoretical model", "Sandbox Journal of Economics", 2024,
+           "Not applicable.", [_author("Amna Rafiq", "yes")], "households", 0, 1, "A theoretical model is presented."),
+
+    # Education
+    _paper(26, "education", "Mother tongue instruction and early reading in Tharparkar", "Sandbox Journal of Education", 2024,
+           "The data are available from the corresponding author on reasonable request.",
+           [_author("Pooja Kumari", "yes")], "pupils", 220, 2,
+           "220 pupils in 20 schools were taught in Dhatki or in Urdu.",
+           [("pupil_id", "id:PU"), ("language", "group"), ("age", "int:6-9"), ("reading_score", "int:0-60")]),
+    _paper(27, "education", "Teacher coaching and learning outcomes in public schools in Peshawar", "Sandbox Teacher Education", 2025,
+           "Data can be obtained from the authors on request.",
+           [_author("Yasir Afridi", "bounce"), _author("Nida Gul", "yes", False)], "pupils", 360, 2,
+           "360 pupils in coached and uncoached schools were tested.",
+           [("pupil_id", "id:PU"), ("school_group", "group"), ("grade", "int:3-5"), ("test_score", "int:10-100")]),
+    _paper(28, "education", "Smartphone use, sleep and grades of university students in Islamabad", "Sandbox Higher Education", 2023,
+           "Data are available on request from the corresponding author.", [_author("Areeba Noor", "protocol")],
+           "students", 280, 2, "280 students reported screen time and sleep for four weeks.",
+           [("student_id", "id:S"), ("screen_time_group", "group"), ("sleep_hours", "float:4-9"), ("gpa", "float:2.0-4.0")]),
+    _paper(29, "education", "Stipends for girls and secondary school enrolment in Balochistan", "Sandbox Journal of Education", 2025,
+           PUBLIC, [_author("Saba Baloch", "yes")], "girls", 500, 2,
+           "500 girls were followed in districts with and without a stipend.",
+           [("girl_id", "id:G"), ("stipend", "group"), ("age", "int:11-16"), ("enrolled", "cat:yes|no")],
+           dataset="girls stipend enrolment panel"),
+    _paper(30, "education", "Online learning readiness of rural teachers after the floods: a commentary", "Sandbox Teacher Education", 2023,
+           "No data were collected for this commentary.", [_author("Imtiaz Hussain", "yes")], "teachers", 0, 1,
+           "This commentary draws on published reports."),
+
+    # Environment
+    _paper(31, "environment", "Low-cost sensors and PM2.5 during the smog season in Lahore", "Sandbox Environmental Monitoring", 2025,
+           "The sensor data are available from the corresponding author upon reasonable request.",
+           [_author("Haris Javed", "yes")], "sensor days", 270, 3,
+           "Three sites recorded daily PM2.5 for 90 days.",
+           [("record_id", "id:R"), ("site", "group"), ("day", "int:1-90"), ("pm25_ug_m3", "float:40-450")]),
+    _paper(32, "environment", "Mangrove restoration and fish catch in the Indus delta", "Sandbox Coastal Ecology", 2024,
+           "Data are available upon request.", [_author("Sumaira Baig", "partial")], "catch records", 200, 2,
+           "200 catch records were kept near restored and unrestored creeks.",
+           [("record_id", "id:R"), ("creek", "group"), ("boat_hours", "float:2-12"), ("catch_kg", "float:5-80")]),
+    _paper(33, "environment", "Glacial lake flood risk perception of households in Hunza", "Sandbox Climate Risk", 2023,
+           "The survey data are available from the corresponding author upon reasonable request.",
+           [_author("Karim Ullah", "silent")], "households", 180, 2,
+           "180 households near and far from a glacial lake were surveyed.",
+           [("household_id", "id:H"), ("distance_group", "group"), ("members", "int:2-10"), ("risk_score", "int:1-5")]),
+    _paper(34, "environment", "Plastic waste on the shores of Rawal Lake", "Sandbox Environmental Monitoring", 2025,
+           PUBLIC, [_author("Mehreen Aslam", "yes")], "transects", 96, 2,
+           "96 shore transects were surveyed in summer and winter.",
+           [("transect_id", "id:T"), ("season", "group"), ("items", "int:5-300"), ("weight_g", "float:20-2500")],
+           dataset="Rawal Lake shore plastic counts"),
+    _paper(35, "environment", "Urban tree cover and heatwaves in Karachi: a perspective", "Sandbox Climate Risk", 2024,
+           "Not applicable.", [_author("Rizwan Ahmed", "yes")], "areas", 0, 1, "This perspective uses no new data."),
+
+    # Engineering and computer science
+    _paper(36, "engineering", "Dust soiling losses of solar panels in Bahawalpur", "Sandbox Renewable Energy Engineering", 2025,
+           "The data are available from the corresponding author on reasonable request.",
+           [_author("Adeel Hassan", "yes")], "panel readings", 300, 2,
+           "300 daily readings came from cleaned and uncleaned panels.",
+           [("reading_id", "id:R"), ("panel_group", "group"), ("irradiance_w_m2", "int:400-1050"), ("output_kwh", "float:1.5-6.5")]),
+    _paper(37, "engineering", "Rice husk ash as partial cement replacement in concrete", "Sandbox Construction Materials", 2024,
+           "Data are available from the authors upon request.", [_author("Sohail Abbasi", "ooo_then_yes")], "samples", 90, 3,
+           "90 concrete cubes were cast with 0, 10 and 20 percent rice husk ash.",
+           [("sample_id", "id:CU"), ("mix", "group"), ("curing_days", "cat:7|28"), ("strength_mpa", "float:18-42")]),
+    _paper(38, "engineering", "Smart meter data and electricity theft detection for distribution companies", "Sandbox Power Systems", 2025,
+           "Meter data may be shared upon reasonable request, subject to a data use agreement with the utility.",
+           [_author("Taimur Shah", "dua")], "meters", 500, 2, "500 meters were labelled normal or tampered.",
+           [("meter_id", "id:M"), ("label", "group"), ("daily_kwh", "float:2-40"), ("night_share", "float:0.1-0.7")]),
+    _paper(39, "engineering", "Open simulation of adaptive traffic signals in Rawalpindi", "Sandbox Computing Systems", 2024,
+           PUBLIC, [_author("Hira Farhan", "yes")], "simulation runs", 200, 2,
+           "200 simulation runs compared fixed and adaptive signals.",
+           [("run_id", "id:SR"), ("signal", "group"), ("vehicles", "int:800-4000"), ("avg_delay_s", "float:20-140")],
+           dataset="traffic signal simulation runs"),
+    _paper(40, "engineering", "Phishing awareness training for bank employees", "Sandbox Computing Systems", 2023,
+           "The data are not publicly available due to the confidentiality agreement with the bank.",
+           [_author("Omer Zafar", "yes")], "employees", 140, 2, "140 employees received phishing training or none."),
+
+    # Social science
+    _paper(41, "social", "Social media use and trust in institutions among young people in Pakistan", "Sandbox Journal of Society", 2025,
+           "The survey data are available from the corresponding author upon reasonable request.",
+           [_author("Mahnoor Ali", "yes")], "respondents", 500, 2,
+           "500 respondents aged 18 to 29 were grouped by daily social media use.",
+           [("respondent_id", "id:RS"), ("use_group", "group"), ("age", "int:18-29"), ("trust_score", "int:1-7")]),
+    _paper(42, "social", "Women's mobility and ride-hailing in Lahore", "Sandbox Gender Studies", 2024,
+           "Data are available on request from the corresponding author.", [_author("Sidra Rehman", "protocol")],
+           "respondents", 260, 2, "260 women were surveyed, half regular ride-hailing users.",
+           [("respondent_id", "id:RS"), ("user_group", "group"), ("trips_per_week", "int:0-14"), ("feels_safe", "cat:yes|no")]),
+    _paper(43, "social", "Internal migration after the 2022 floods in Sindh", "Sandbox Migration Studies", 2025,
+           "The data that support the findings of this study are available from the corresponding author upon reasonable request.",
+           [_author("Ghulam Abbas", "silent"), _author("Rukhsana Soomro", "coauthor_has_it", False)], "households", 340, 2,
+           "340 flood affected households were followed, some of whom moved to cities.",
+           [("household_id", "id:H"), ("moved", "group"), ("members", "int:2-12"), ("income_change_pct", "float:-60-20")]),
+    _paper(44, "social", "Working hours of domestic workers in Rawalpindi and Islamabad", "Sandbox Journal of Society", 2024,
+           PUBLIC, [_author("Shumaila Khan", "yes")], "workers", 300, 2,
+           "300 live-in and live-out domestic workers were surveyed.",
+           [("worker_id", "id:W"), ("arrangement", "group"), ("hours_per_week", "int:30-90"), ("monthly_pay_pkr", "int:12000-45000")],
+           dataset="domestic worker hours survey"),
+    _paper(45, "social", "Changing marriage age in Pakistan: a review of census reports", "Sandbox Gender Studies", 2023,
+           "Not applicable.", [_author("Farah Deeba", "yes")], "reports", 0, 1, "Published census reports were reviewed."),
 ]
+
+# A DOI list review in the sandbox uses the health papers, which show every reply scenario.
+SHOWCASE = 10
 
 EDITORS = {
     "Sandbox Public Health": "editor.publichealth@example.org",
     "Sandbox Maternal Health": "editor.maternal@example.org",
+    "Sandbox Journal of Agronomy": "editor.agronomy@example.org",
+    "Sandbox Climate Risk": "editor.climaterisk@example.org",
+    "Sandbox Migration Studies": "editor.migration@example.org",
 }
 
-DATA_POLICIES = {
-    "Sandbox Maternal Health": "Authors must make data supporting their findings available on request. "
-                               "If authors do not respond, readers may contact the editorial office.",
-}
+_POLICY = ("Authors must make data supporting their findings available on request. "
+           "If authors do not respond, readers may contact the editorial office.")
+DATA_POLICIES = {journal: _POLICY for journal in
+                 ("Sandbox Maternal Health", "Sandbox Journal of Agronomy", "Sandbox Climate Risk", "Sandbox Migration Studies")}
+
+_SKIP = {"data", "avail", "reque", "upon", "study", "studi", "paper", "using", "among", "effec", "impac", "with",
+         "from", "their", "and", "the", "for", "into", "after", "between", "about", "review", "revie", "syste"}
+
+
+def _stems(text):
+    return {w[:5] for w in re.findall(r"[a-z]{4,}", text.lower())} - _SKIP
+
+
+def search(query):
+    """Papers matching the query, best first, and a note when nothing matched.
+    Matching uses the title and the paper's field, so "climate" finds environment papers."""
+    words = _stems(query)
+    scored = []
+    for paper in PAPERS:
+        hits = len(words & _stems(f"{paper['title']} {paper['field']} {FIELDS[paper['field']]}"))
+        if hits:
+            scored.append((-hits, paper["doi"], paper))
+    if scored:
+        return [p for _, _, p in sorted(scored)], None
+    mix = [p for field in FIELDS for p in [q for q in PAPERS if q["field"] == field][:2]]
+    return mix, ("The sandbox test lab has no made-up papers on this topic. These are its papers from each field: "
+                 + ", ".join(FIELDS) + ".")
 
 
 def paper_by_doi(doi):
@@ -155,20 +314,31 @@ def full_text(paper):
     for author in paper["authors"]:
         mark = " (corresponding author)" if author["corresponding"] else ""
         lines.append(f"{author['name']}, {author['email']}{mark}")
-    lines += [
-        "",
-        f"Methods: {paper['reported']['participants']} participants were randomised to "
-        f"{paper['reported']['arms']} arms.",
-        "",
-        "Data availability statement",
-        paper["statement"],
-    ]
+    lines += ["", f"Methods: {paper['methods']}", "", "Data availability statement", paper["statement"]]
     return "\n".join(lines)
 
 
-def _csv(rows, arms=2):
-    header = "participant_id,arm,age,sex,outcome"
-    body = [f"P{n:03d},{'A' if n % arms else 'B'},{30 + n % 40},{'F' if n % 2 else 'M'},{n % 3}" for n in range(1, rows + 1)]
+def _value(kind, n, groups):
+    name, _, spec = kind.partition(":")
+    if name == "id":
+        return f"{spec}{n:03d}"
+    if name == "group":
+        return chr(ord("A") + n % groups)
+    if name == "int":
+        low, high = (int(x) for x in spec.rsplit("-", 1))
+        return str(low + (n * 7) % (high - low + 1))
+    if name == "float":
+        low, high = (float(x) for x in spec.rsplit("-", 1))
+        return f"{low + ((n * 37) % 100) / 100 * (high - low):.2f}"
+    options = spec.split("|")
+    return options[n % len(options)]
+
+
+def _csv(paper, rows=None, groups=None):
+    rows = paper["reported"]["rows"] if rows is None else rows
+    groups = groups or paper["reported"]["groups"]
+    header = ",".join(name for name, _ in paper["columns"])
+    body = [",".join(_value(kind, n, groups) for _, kind in paper["columns"]) for n in range(1, rows + 1)]
     return "\n".join([header] + body) + "\n"
 
 
@@ -181,11 +351,11 @@ def replies_for(scenario, paper, author, kind):
     if scenario == "yes":
         return [(72, {"subject": "Re: data request", "body": f"Dear colleague,\n\nPlease find the anonymised dataset attached. "
                       f"Good luck with your review.\n\n{author['name']}",
-                      "file": {"name": "dataset.csv", "content": _csv(paper["reported"]["participants"])}})]
+                      "file": {"name": "dataset.csv", "content": _csv(paper)}})]
     if scenario == "partial":
-        return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nI can only share the data for the intervention arm, "
+        return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nI can only share the data for one of the two groups, "
                       f"attached.\n\n{first}",
-                      "file": {"name": "intervention_arm.csv", "content": _csv(paper["reported"]["participants"] // 2, arms=1)}})]
+                      "file": {"name": "one_group.csv", "content": _csv(paper, paper["reported"]["rows"] // 2, 1)}})]
     if scenario == "dua":
         return [(24, {"subject": "Re: data request", "body": "Dear researcher,\n\nWe can share the data once a data use "
                       "agreement is signed by you and your supervisor. Our template is in the body of this email: the data "
@@ -196,17 +366,17 @@ def replies_for(scenario, paper, author, kind):
                       f"your registered review protocol so I can check the planned analysis.\n\n{first}"})]
     if scenario == "refuse":
         return [(96, {"subject": "Re: data request", "body": "I am sorry, our ethics approval does not allow sharing of "
-                      f"participant level data.\n\n{author['name']}"})]
+                      f"the individual level data.\n\n{author['name']}"})]
     if scenario == "ooo_then_yes":
         if kind == "reminder":
             return [(30, {"subject": "Re: data request", "body": "Back now, sorry for the delay. Data attached.\n\n"
-                          f"{first}", "file": {"name": "data.csv", "content": _csv(paper["reported"]["participants"])}})]
+                          f"{first}", "file": {"name": "data.csv", "content": _csv(paper)}})]
         return [(0, {"subject": "Automatic reply: out of office", "body": f"I am away until next month with limited access "
                      f"to email.\n\n{author['name']}"})]
     if scenario == "coauthor_has_it":
-        return [(60, {"subject": "Re: data request", "body": "I managed the data for this trial. The file is attached.\n\n"
+        return [(60, {"subject": "Re: data request", "body": "I managed the data for this study. The file is attached.\n\n"
                       f"{author['name']}",
-                      "file": {"name": "trial_data.csv", "content": _csv(paper["reported"]["participants"])}})]
+                      "file": {"name": "study_data.csv", "content": _csv(paper)}})]
     return []
 
 

@@ -86,6 +86,8 @@ A small loop checks for cases whose wake-up time has passed and wakes the orches
 
 Real authors are never emailed for the demo. Sandbox mode uses test inboxes as fake authors that reply in every expected way (yes, refusal, partial data, bounce, DUA, out of office, "send the protocol first"), and a clock that can be moved forward so the 14-day flow runs in minutes. It ends with the PRISMA report.
 
+The sandbox is a test lab of 45 made-up papers in eight fields (health, AI, agriculture, economics, education, environment, engineering, social science). Every field has papers that offer data on request, one with public data and one that offers none, and each data file has columns that fit its field. A topic search matches titles and fields; a topic that matches nothing still returns two papers from every field with a note, so any topic a judge gives shows a working demo. A DOI list review in the sandbox uses the ten health papers, which cover every reply scenario.
+
 ## Deployment
 
 - Backend (agents, API, SQLite): a local ARM64 server, reached through Cloudflare Tunnel. No open ports.

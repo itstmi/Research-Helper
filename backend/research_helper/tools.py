@@ -427,14 +427,9 @@ def _build_tools(ctx):
             return {"error": "Not a topic review"}
         page = max(int(page), 1)
         if ctx.sandbox:
-            words = {w for w in re.findall(r"[a-z]{4,}", query.lower())}
-            matched = [p for p in sandbox_data.PAPERS
-                       if words & set(re.findall(r"[a-z]{4,}", f"{p['title']} {p['statement']}".lower()))]
-            note = None
-            if not matched:
-                matched, note = sandbox_data.PAPERS, "The sandbox only holds these made-up papers."
+            matched, note = sandbox_data.search(query)
             works = [{"doi": p["doi"], "title": p["title"], "year": p["year"], "journal": p["journal"],
-                      "is_oa": True, "abstract": p["statement"]} for p in matched] if page == 1 else []
+                      "is_oa": True, "abstract": f"{p['methods']} {p['statement']}"} for p in matched] if page == 1 else []
             result = {"count": len(works), "works": works, "source_url": "sandbox://search", "note": note}
         else:
             openalex = getattr(ctx.sources, "openalex", None)

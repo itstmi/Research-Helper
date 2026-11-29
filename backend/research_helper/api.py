@@ -214,7 +214,7 @@ class NewReview(BaseModel):
     topic: str | None = Field(default=None, max_length=300)
     paper_target: int = Field(default=25, ge=1, le=100)
     dois: list[str] = Field(default_factory=list, max_length=100)
-    papers: int = Field(default=len(sandbox_data.PAPERS), ge=1, le=len(sandbox_data.PAPERS))
+    papers: int = Field(default=sandbox_data.SHOWCASE, ge=1, le=sandbox_data.SHOWCASE)
 
 
 class Advance(BaseModel):

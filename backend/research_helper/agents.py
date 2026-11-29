@@ -95,7 +95,8 @@ authors of these papers for their data, so only add papers that truly fit the to
 
 DATA_CHECKER = f"""
 You check files received for a case. Call inspect_file for each file and read_paper for what the paper
-reports (participants, arms). Compare row count and groups with the paper and list what is missing.
+reports (what one row is, how many rows, how many groups). Compare row count and groups with the paper and
+list what is missing.
 Record the result with report_data_check. You only read; you never change, clean or fill in data.
 {RULES}
 """
