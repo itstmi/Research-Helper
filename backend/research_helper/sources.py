@@ -22,6 +22,14 @@ _UPON_REQUEST_RE = re.compile("|".join(UPON_REQUEST_PATTERNS), re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
+def failure(error):
+    """Short reason for the paper's record: the status code when there is one."""
+    response = getattr(error, "response", None)
+    if response is not None:
+        return f"{type(error).__name__} {response.status_code}"
+    return type(error).__name__
+
+
 def normalise_doi(doi):
     doi = doi.strip().lower()
     for prefix in ("https://doi.org/", "http://doi.org/", "doi:"):
@@ -361,7 +369,7 @@ class LivePapers:
         try:
             return self.openalex.get_work(doi)
         except httpx.HTTPError as error:
-            tried.append({"source": "OpenAlex", "result": type(error).__name__})
+            tried.append({"source": "OpenAlex", "result": failure(error)})
         if self.crossref:
             try:
                 work = self.crossref.get_work(doi)
@@ -369,7 +377,7 @@ class LivePapers:
                     return work
                 tried.append({"source": "Crossref", "result": "no record"})
             except httpx.HTTPError as error:
-                tried.append({"source": "Crossref", "result": type(error).__name__})
+                tried.append({"source": "Crossref", "result": failure(error)})
         return None
 
     def _load(self, doi):
@@ -396,7 +404,7 @@ class LivePapers:
                 found = self.pubmed.affiliations(doi)
             except (httpx.HTTPError, ET.ParseError, ValueError) as error:
                 found = None
-                tried.append({"source": "PubMed", "result": type(error).__name__})
+                tried.append({"source": "PubMed", "result": failure(error)})
             if found and found["text"]:
                 paper["sources"].append({"name": "PubMed", "url": found["url"], "text": found["text"]})
                 tried.append({"source": "PubMed", "result": "author affiliations"})
@@ -414,7 +422,7 @@ class LivePapers:
             pmcid = work["pmcid"] or self.europe_pmc.find_pmcid(doi)
             xml = self.europe_pmc.full_text_xml(pmcid) if pmcid else None
         except httpx.HTTPError as error:
-            paper["tried"].append({"source": "Europe PMC", "result": type(error).__name__})
+            paper["tried"].append({"source": "Europe PMC", "result": failure(error)})
             return
         if not xml:
             paper["tried"].append({"source": "Europe PMC", "result": "no full text"})
@@ -431,7 +439,7 @@ class LivePapers:
         try:
             found = self.core.full_text(doi)
         except (httpx.HTTPError, ValueError) as error:
-            paper["tried"].append({"source": "CORE", "result": type(error).__name__})
+            paper["tried"].append({"source": "CORE", "result": failure(error)})
             return
         if not found:
             paper["tried"].append({"source": "CORE", "result": "no full text"})
@@ -445,7 +453,7 @@ class LivePapers:
             try:
                 links = self.unpaywall.pdf_links(doi)
             except (httpx.HTTPError, ValueError) as error:
-                paper["tried"].append({"source": "Unpaywall", "result": type(error).__name__})
+                paper["tried"].append({"source": "Unpaywall", "result": failure(error)})
         if work.get("oa_url") and work["oa_url"].lower().endswith(".pdf") and work["oa_url"] not in links:
             links.append(work["oa_url"])
         if self.core:
