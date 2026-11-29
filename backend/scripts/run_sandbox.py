@@ -13,13 +13,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from research_helper import config, sandbox_data
 from research_helper.db import Database
 from research_helper.engine import Engine
-from research_helper.llm import FallbackGemini
+from research_helper.llm import build_models
 from research_helper.mail import SandboxMail
 from research_helper.tools import Context, approve_review, build_tools
 
 DB_PATH = config.SANDBOX_DEMO_DB
 FILES = config.SANDBOX_DEMO_FILES
 REVIEW = "Interventions in South Asian clinical trials"
+
+
+# USD per million tokens (input, output), from the official price pages, 29 Nov 2026.
+PRICES = {
+    "gemini-3.8-flash": (0.75, 3.75), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50),
+    "gpt-6.1-terra": (1.00, 5.00), "gpt-6-luna": (0.10, 0.50), "gpt-6.2-sol": (2.00, 10.00),
+}
 
 
 def print_new_events(db, after_id):
@@ -41,8 +48,8 @@ async def main(count, approve):
         case = db.add_case(review, paper["doi"])
         db.update_case(case, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
 
-    model = FallbackGemini(model=config.GEMINI_MODEL, keys=config.gemini_keys())
-    engine = Engine(db, mail, build_tools(Context(db, mail, FILES)), model)
+    models = build_models(config.AGENT_MODELS, config.GEMINI_MODEL, config.gemini_keys(), config.OPENAI_API_KEY)
+    engine = Engine(db, mail, build_tools(Context(db, mail, FILES), threaded=True), models)
     seen = 0
 
     for day in range(0, 40):
@@ -59,7 +66,17 @@ async def main(count, approve):
 
     print("\nFinal state:")
     for case in db.list_cases(review, researcher):
-        print(f"  case {case['id']} {case['doi']}: step={case['step']} state={case['state']}")
+        print(f"  case {case['id']} {case['doi']}: route={case['data_route']} step={case['step']} state={case['state']}")
+    print("\nTokens and estimated cost per agent:")
+    total = 0.0
+    for agent, used in sorted(db.usage().items()):
+        spec = config.AGENT_MODELS.get(agent) or f"gemini:{config.GEMINI_MODEL}"
+        price_in, price_out = PRICES.get(spec.partition(":")[2], (None, None))
+        cost = (used["tokens_in"] * price_in + used["tokens_out"] * price_out) / 1e6 if price_in is not None else None
+        total += cost or 0
+        print(f"  {agent:15} {spec:28} calls={used['calls']:4} in={used['tokens_in']:8} out={used['tokens_out']:7} "
+              f"cost={'$%.4f' % cost if cost is not None else 'price unknown'}")
+    print(f"  total (known prices) ${total:.4f}")
 
 
 if __name__ == "__main__":

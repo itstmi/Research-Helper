@@ -60,3 +60,24 @@ class FallbackGemini(BaseLlm):
                 yield response
             return
         raise last_error
+
+
+def build_models(specs, gemini_model, gemini_keys, openai_key):
+    """One model per agent from settings like "openai:gpt-6.1-terra". Agents sharing a spec share the object."""
+    made = {}
+    models = {}
+    for agent, spec in specs.items():
+        provider, _, name = (spec or f"gemini:{gemini_model}").partition(":")
+        key = (provider, name)
+        if key not in made:
+            if provider == "openai":
+                from research_helper.openai_llm import OpenAIResponses
+                if not openai_key:
+                    raise ValueError(f"{agent} is set to OpenAI but OPENAI_API_KEY is empty")
+                made[key] = OpenAIResponses(model=name, api_key=openai_key)
+            elif provider == "gemini":
+                made[key] = FallbackGemini(model=name or gemini_model, keys=gemini_keys)
+            else:
+                raise ValueError(f"Unknown model provider for {agent}: {provider}")
+        models[agent] = made[key]
+    return models

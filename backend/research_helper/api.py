@@ -23,7 +23,7 @@ from research_helper import config, sandbox_data
 from research_helper.db import Database
 from research_helper.engine import Engine
 from research_helper.gmail import Gmail, GmailError
-from research_helper.llm import FallbackGemini
+from research_helper.llm import build_models
 from research_helper.mail import LiveMail, SandboxMail
 from research_helper.report import prisma_report
 from research_helper.sources import Core, Crossref, DataCite, LivePapers, OpenAlex, PubMed, Unpaywall, WebSearch
@@ -49,10 +49,10 @@ class Workspace:
         self.engine = None
         self.lock = asyncio.Lock()
 
-    def start(self, model, sources=None, web_search=None):
+    def start(self, models, sources=None, web_search=None):
         tools = build_tools(Context(self.db, self.mail, self.files_dir, sources=sources, sandbox=self.sandbox,
                                     web_search=web_search), threaded=True)
-        self.engine = Engine(self.db, self.mail, tools, model)
+        self.engine = Engine(self.db, self.mail, tools, models)
 
     async def tick(self):
         if self.lock.locked() or not self.engine:
@@ -103,7 +103,8 @@ async def live_scheduler():
 
 @asynccontextmanager
 async def lifespan(app):
-    model = FallbackGemini(model=config.GEMINI_MODEL, keys=config.gemini_keys())
+    # One model per agent (MODEL_<AGENT> in .env); agents with the same setting share one model object.
+    model = build_models(config.AGENT_MODELS, config.GEMINI_MODEL, config.gemini_keys(), config.OPENAI_API_KEY)
     try:
         email = config.CONTACT_EMAIL or None
         live_sources = LivePapers(

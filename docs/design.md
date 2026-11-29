@@ -44,6 +44,14 @@ Each case keeps its origin (topic, dois, marked) and the agents read it with the
 
 All research fields are in scope.
 
+## Models per agent
+
+Each agent can run on its own model, set in `.env` as `MODEL_<AGENT>=gemini:<id>` or `openai:<id>`. Gemini stays the
+main model (the orchestrator, the paper finder and the contact-finder, which needs Google Search). OpenAI models are
+reached through the Responses API with plain HTTP (no LiteLLM: its PyPI package was taken over twice in 2026), and
+nothing is stored at OpenAI. Every model call's tokens are counted per agent, so `scripts/run_sandbox.py` prints the
+cost of a run and model choices are made from measured numbers.
+
 ## Paper sources
 
 Every source is turned into one paper record (title, authors, full text, data statement, and a list of the texts we fetched, each with its address), so the agents see the same shape whatever the field.

@@ -385,6 +385,19 @@ class Database:
             conn.execute("INSERT OR IGNORE INTO data_links (case_id, url, label, source, created_at) VALUES (?, ?, ?, ?, ?)",
                          (case_id, url, label, source, self._stamp()))
 
+    def add_usage(self, agent, tokens_in, tokens_out):
+        key = f"usage_{agent}"
+        with self.connect() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            calls, used_in, used_out = json.loads(row["value"]) if row else [0, 0, 0]
+            conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                         (key, json.dumps([calls + 1, used_in + tokens_in, used_out + tokens_out])))
+
+    def usage(self):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'usage!_%' ESCAPE '!'").fetchall()
+        return {r["key"][6:]: dict(zip(("calls", "tokens_in", "tokens_out"), json.loads(r["value"]))) for r in rows}
+
     def add_case_source(self, case_id, name, url, text):
         with self.connect() as conn:
             conn.execute("INSERT INTO case_sources (case_id, name, url, text, created_at) VALUES (?, ?, ?, ?, ?)",

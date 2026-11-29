@@ -99,28 +99,43 @@ Record the result with report_data_check. You only read; you never change, clean
 """
 
 
-def build_paper_finder(model, tools):
+def usage_callback(record):
+    """An ADK after-model callback that hands each model call's token counts to record(agent, in, out).
+    It runs inside every agent, specialists included, so nothing is missed."""
+    if record is None:
+        return None
+
+    def after_model(callback_context, llm_response):
+        usage = llm_response.usage_metadata
+        if usage and (usage.prompt_token_count or usage.candidates_token_count):
+            record(callback_context.agent_name, usage.prompt_token_count or 0, usage.candidates_token_count or 0)
+        return None
+    return after_model
+
+
+def build_paper_finder(models, tools, record_usage=None):
     return LlmAgent(
-        name="paper_finder", model=model, instruction=PAPER_FINDER, tools=tools["paper_finder"],
+        name="paper_finder", model=models["paper_finder"], after_model_callback=usage_callback(record_usage), instruction=PAPER_FINDER, tools=tools["paper_finder"],
         description="Searches for papers that fit a review topic and adds them to the review.",
     )
 
 
-def build_agents(model, tools):
+def build_agents(models, tools, record_usage=None):
+    counted = usage_callback(record_usage)
     contact_finder = LlmAgent(
-        name="contact_finder", model=model, instruction=CONTACT_FINDER, tools=tools["contact_finder"],
+        name="contact_finder", model=models["contact_finder"], after_model_callback=counted, instruction=CONTACT_FINDER, tools=tools["contact_finder"],
         description="Finds and saves the right person to contact for a case, with evidence from the paper or journal.",
     )
     correspondence = LlmAgent(
-        name="correspondence", model=model, instruction=CORRESPONDENCE, tools=tools["correspondence"],
+        name="correspondence", model=models["correspondence"], after_model_callback=counted, instruction=CORRESPONDENCE, tools=tools["correspondence"],
         description="Writes and sends emails for a case and labels incoming replies.",
     )
     data_checker = LlmAgent(
-        name="data_checker", model=model, instruction=DATA_CHECKER, tools=tools["data_checker"],
+        name="data_checker", model=models["data_checker"], after_model_callback=counted, instruction=DATA_CHECKER, tools=tools["data_checker"],
         description="Checks received files against the paper without changing them.",
     )
     return LlmAgent(
-        name="orchestrator", model=model, instruction=ORCHESTRATOR,
+        name="orchestrator", model=models["orchestrator"], after_model_callback=counted, instruction=ORCHESTRATOR,
         tools=tools["orchestrator"] + [AgentTool(contact_finder), AgentTool(correspondence), AgentTool(data_checker)],
         description="Owns a data request case and decides each next step.",
     )

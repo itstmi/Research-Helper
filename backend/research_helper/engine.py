@@ -17,11 +17,11 @@ class Engine:
     # Shared by every engine (live and each sandbox): at most this many papers are worked on at once.
     slots = asyncio.Semaphore(config.AGENT_PARALLEL)
 
-    def __init__(self, db, mail, tools, model):
+    def __init__(self, db, mail, tools, models):
         self.db = db
         self.mail = mail
-        self.runner = InMemoryRunner(agent=build_agents(model, tools), app_name=APP)
-        self.finder = InMemoryRunner(agent=build_paper_finder(model, tools), app_name=APP)
+        self.runner = InMemoryRunner(agent=build_agents(models, tools, db.add_usage), app_name=APP)
+        self.finder = InMemoryRunner(agent=build_paper_finder(models, tools, db.add_usage), app_name=APP)
         self.case_locks = {}  # one agent run per paper at a time
         self.search_locks = {}  # one paper search per review at a time
 

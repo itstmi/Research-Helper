@@ -127,3 +127,11 @@ def test_topic_review_starts_searching(db):
     assert db.searching_reviews() == [review]
     db.set_search_state(review, "done")
     assert db.searching_reviews() == []
+
+
+def test_usage_adds_up_per_agent(db):
+    db.add_usage("correspondence", 100, 20)
+    db.add_usage("correspondence", 50, 5)
+    db.add_usage("orchestrator", 10, 1)
+    assert db.usage() == {"correspondence": {"calls": 2, "tokens_in": 150, "tokens_out": 25},
+                          "orchestrator": {"calls": 1, "tokens_in": 10, "tokens_out": 1}}
