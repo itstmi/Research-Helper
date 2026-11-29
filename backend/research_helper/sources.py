@@ -19,6 +19,9 @@ UPON_REQUEST_PATTERNS = [
     r"available\s+from\s+the\s+(?:corresponding\s+)?authors?",
 ]
 _UPON_REQUEST_RE = re.compile("|".join(UPON_REQUEST_PATTERNS), re.IGNORECASE)
+# Inside a data statement any wording of "on request" is enough ("made available to interested researchers upon request").
+_ON_REQUEST_RE = re.compile(r"\b(?:up)?on\s+(?:a\s+)?(?:reasonable\s+|justified\s+|written\s+)?request|\brequests?\s+(?:to|from)\s+the\s+"
+                            r"(?:corresponding\s+)?authors?|contact(?:ing)?\s+the\s+(?:corresponding\s+)?authors?", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
@@ -244,6 +247,8 @@ def parse_tei(xml_text):
 def find_upon_request(text, in_data_statement=False):
     """A sentence offering data on request. Offers of other things (code, coefficients) do not count,
     unless the text is the paper's data availability statement, where every offer is about data."""
+    if in_data_statement and _ON_REQUEST_RE.search(text or ""):
+        return " ".join(text.split())
     for match in _UPON_REQUEST_RE.finditer(text or ""):
         start = max(0, match.start() - 200)
         end = min(len(text), match.end() + 100)

@@ -232,3 +232,10 @@ def test_any_offer_counts_inside_the_data_statement():
     statement = ("Data Availability Statement: The data are not publicly available due to ethical restrictions."
                  "De-identified excerpts may be provided upon reasonable request.")
     assert find_upon_request(statement, in_data_statement=True) is not None
+
+
+def test_any_wording_of_on_request_inside_the_statement():
+    from research_helper.sources import find_upon_request
+    mdpi = "Data Availability Statement: Data supporting reported results will be made available to the inter- ested researchers upon request."
+    assert find_upon_request(mdpi, in_data_statement=True)
+    assert find_upon_request("Data Availability Statement: All data are in the paper.", in_data_statement=True) is None
