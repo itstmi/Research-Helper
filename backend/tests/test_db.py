@@ -135,3 +135,12 @@ def test_usage_adds_up_per_agent(db):
     db.add_usage("orchestrator", 10, 1)
     assert db.usage() == {"correspondence": {"calls": 2, "tokens_in": 150, "tokens_out": 25},
                           "orchestrator": {"calls": 1, "tokens_in": 10, "tokens_out": 1}}
+
+
+def test_update_researcher(tmp_path):
+    from research_helper.db import Database
+    db = Database(tmp_path / "t.db")
+    rid = db.add_researcher("x@uni.edu.pk", "Old Name", orcid="0000-0002-1825-0097", institution="Old")
+    db.update_researcher(rid, "New Name", "0000-0002-1825-0097", "New Uni", None)
+    r = db.get_researcher(rid)
+    assert (r["name"], r["institution"], r["supervisor"], r["email"]) == ("New Name", "New Uni", None, "x@uni.edu.pk")

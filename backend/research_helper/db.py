@@ -260,6 +260,11 @@ class Database:
                  researcher["institution"], researcher["supervisor"], self._stamp()),
             )
 
+    def update_researcher(self, researcher_id, name, orcid, institution, supervisor):
+        with self.connect() as conn:
+            conn.execute("UPDATE researchers SET name = ?, orcid = ?, institution = ?, supervisor = ? WHERE id = ?",
+                         (name, orcid, institution, supervisor, researcher_id))
+
     def get_researcher_by_email(self, email):
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM researchers WHERE email = ?", (email.lower(),)).fetchone()

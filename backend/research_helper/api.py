@@ -200,6 +200,14 @@ class Signup(BaseModel):
     turnstile_token: str = Field(min_length=1, max_length=4096)
 
 
+class Profile(BaseModel):
+    # The same rules as at signup. The email is the login, so it is not changed here.
+    name: str = Field(min_length=2, max_length=100)
+    orcid: str = Field(pattern=r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
+    institution: str = Field(min_length=2, max_length=150)
+    supervisor: str = Field(default="", max_length=100)
+
+
 class Login(BaseModel):
     email: str = Field(pattern=EMAIL_PATTERN, max_length=254)
     password: str = Field(max_length=128)
@@ -295,6 +303,16 @@ def me(researcher=Depends(current_researcher)):
     account = live_db.get_gmail_account(researcher["id"])
     return {"researcher": researcher, "email_connected": SPACES["live"].mail.connected_for(researcher["id"]),
             "gmail": account["email"] if account else None}
+
+
+@app.post("/api/me")
+def update_me(data: Profile, researcher=Depends(current_researcher)):
+    name, institution, supervisor = data.name.strip(), data.institution.strip(), data.supervisor.strip()
+    if len(name) < 2 or len(institution) < 2:
+        raise HTTPException(400, "Write your full name and institution")
+    live_db.update_researcher(researcher["id"], name, data.orcid, institution, supervisor or None)
+    live_db.log_event("researcher", "profile_updated", {"fields": ["name", "orcid", "institution", "supervisor"]})
+    return {"researcher": live_db.get_researcher(researcher["id"])}
 
 
 @app.get("/api/activity")

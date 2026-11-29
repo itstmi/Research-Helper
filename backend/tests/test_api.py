@@ -150,3 +150,19 @@ def test_fake_or_expired_sessions_open_nothing(api, client):
     signup(other, "other@uni.edu.pk")
     assert other.get(f"/api/reviews/{review_id}/events?mode=sandbox").status_code == 404
     assert other.get(f"/api/reviews/{review_id}/cases?mode=sandbox").status_code == 404
+
+
+def test_account_details_can_be_edited(client):
+    signup(client, "edit@uni.edu.pk")
+    bad = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "1234", "institution": "AKU"})
+    assert bad.status_code == 422
+    saved = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "0000-0002-1825-009X",
+                                         "institution": "Aga Khan University", "supervisor": " Dr Saima "})
+    assert saved.status_code == 200
+    me = client.get("/api/me").json()["researcher"]
+    assert (me["name"], me["orcid"], me["institution"], me["supervisor"], me["email"]) == (
+        "Ayesha Khan", "0000-0002-1825-009X", "Aga Khan University", "Dr Saima", "edit@uni.edu.pk")
+    # The sandbox copy follows on the next request.
+    client.get("/api/reviews?mode=sandbox")
+    from research_helper import api
+    assert api.sandbox_for(me["id"]).db.get_researcher(me["id"])["institution"] == "Aga Khan University"

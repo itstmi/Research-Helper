@@ -2,7 +2,7 @@ import { api, el, fileUrl, when } from "/shared/api.js";
 import { TURNSTILE_SITEKEY } from "/shared/config.js";
 import { describe, RECENT_ACTIONS } from "/shared/events.js";
 import { getMode, setMode } from "/shared/mode.js";
-import { foldCard, guideBody, guideCard, GUIDES, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
+import { guideBody, guideCard, GUIDES, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
 
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -890,7 +890,7 @@ async function accountPage(query = "") {
   state.gmail = me.gmail;
   const result = GMAIL_RESULT[new URLSearchParams(query).get("gmail")];
   const m = state.me;
-  const initials = m.name.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+  const initials = initialsOf(m.name);
   const side = [
     mailboxPanel(act),
     capPanel(act),
@@ -898,14 +898,7 @@ async function accountPage(query = "") {
   show(withSide([
     head("Account", "These details go into every email the agents write for you."),
     result ? el("p", { class: `notice ${result[0]}`, role: "status" }, result[1]) : null,
-    el("section", { class: "panel profile" },
-      el("div", { class: "avatar", "aria-hidden": "true" }, initials),
-      el("dl", {},
-        el("dt", {}, "Name"), el("dd", {}, m.name),
-        el("dt", {}, "Email"), el("dd", {}, m.email),
-        el("dt", {}, "ORCID"), el("dd", {}, el("a", { href: `https://orcid.org/${m.orcid}`, target: "_blank", rel: "noopener" }, m.orcid)),
-        el("dt", {}, "Institution"), el("dd", {}, m.institution),
-        el("dt", {}, "Supervisor"), el("dd", {}, m.supervisor || "Not given"))),
+    profilePanel(m, initials),
     el("div", { class: "row spaced" }, el("button", { class: "quiet", type: "button", onclick: async () => {
       await api("/api/logout", { method: "POST" });
       state.me = null;
@@ -913,6 +906,50 @@ async function accountPage(query = "") {
       route();
     } }, "Log out")),
   ], side, "account"));
+}
+
+// Account details: shown as a list, with an Edit button that turns it into a form saved on the server.
+function profilePanel(m, initials, saved = false) {
+  const panel = el("section", { class: "panel profile" });
+  const view = () => panel.replaceChildren(
+    el("div", { class: "avatar", "aria-hidden": "true" }, initials),
+    el("div", {},
+      el("dl", {},
+        el("dt", {}, "Name"), el("dd", {}, m.name),
+        el("dt", {}, "Email"), el("dd", {}, m.email),
+        el("dt", {}, "ORCID"), el("dd", {}, el("a", { href: `https://orcid.org/${m.orcid}`, target: "_blank", rel: "noopener" }, m.orcid)),
+        el("dt", {}, "Institution"), el("dd", {}, m.institution),
+        el("dt", {}, "Supervisor"), el("dd", {}, m.supervisor || "Not given")),
+      el("div", { class: "row spaced" },
+        el("button", { class: "quiet", type: "button", onclick: edit }, "Edit details"),
+        saved ? el("span", { class: "muted small", role: "status" }, "Saved. New emails use these details.") : null)));
+  const edit = () => {
+    const form = el("form", { class: "stack" },
+      el("label", {}, "Name", el("input", { name: "name", required: true, minlength: 2, maxlength: 100, value: m.name, autocomplete: "name" })),
+      el("label", {}, "Email", el("input", { value: m.email, disabled: true }),
+        el("span", { class: "muted small" }, "Your email is your login, so it cannot be changed here")),
+      el("label", {}, "ORCID", el("input", { name: "orcid", required: true, value: m.orcid, placeholder: "0000-0002-1825-0097", pattern: "\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]" })),
+      el("label", {}, "Institution", el("input", { name: "institution", required: true, minlength: 2, maxlength: 150, value: m.institution, autocomplete: "organization" })),
+      el("label", {}, "Supervisor (optional)", el("input", { name: "supervisor", maxlength: 100, value: m.supervisor || "" })),
+      el("p", { class: "muted small" }, "Emails already sent keep the old details. Every new email uses what you save here."),
+      el("div", { class: "row" }, el("button", { type: "submit" }, "Save"),
+        el("button", { class: "quiet", type: "button", onclick: view }, "Cancel")));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      submitting(form, async (data) => {
+        const result = await api("/api/me", { method: "POST", body: data });
+        state.me = result.researcher;
+        panel.replaceWith(profilePanel(state.me, initialsOf(state.me.name), true));
+      });
+    });
+    panel.replaceChildren(el("div", { class: "avatar", "aria-hidden": "true" }, initials), form);
+  };
+  view();
+  return panel;
+}
+
+function initialsOf(name) {
+  return name.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
 }
 
 // About: the whole system in plain words, then a closed card for every page
@@ -935,6 +972,7 @@ function aboutPage() {
         el("ul", { class: "rules" },
           el("li", {}, "Never sends the first email of a review without you"),
           el("li", {}, "Never invents, changes or cleans data"),
+          el("li", {}, "Never writes data of its own. Every file and link you get is the original from the author or the repository"),
           el("li", {}, "Never writes to an address it did not find in a paper, a university page or the journal"),
           el("li", {}, "Never signs an agreement for you"),
           el("li", {}, "Never writes to an author who said no"),
@@ -946,25 +984,42 @@ function aboutPage() {
       el("h2", {}, "Every page and word"),
       el("p", { class: "muted" }, "Open a card to read it. Each one scrolls on its own"),
       aboutCards([
-        foldCard("about_words", "Words you will see", el("div", { class: "guide-body", tabindex: "0" },
-          el("dl", {}, WORDS.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)])))),
-        ...pages.map((p) => foldCard(`about_${p}`, GUIDES[p].title, guideBody(GUIDES[p]))),
+        { key: "words", title: "Words you will see", body: el("div", { class: "guide-body", tabindex: "0" },
+          el("dl", {}, WORDS.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)]))) },
+        ...pages.map((p) => ({ key: p, title: GUIDES[p].title, body: guideBody(GUIDES[p]) })),
       ])),
   );
 }
 
 // One card open at a time. The open card takes the whole row below its neighbours, so no gap is left beside it.
-function aboutCards(cards) {
-  let opened = false;
-  for (const card of cards) {
-    if (card.open && opened) card.open = false;
-    opened = opened || card.open;
+function aboutCards(items) {
+  // Every card keeps its place. The open card's text appears in one wide panel under the row it sits in.
+  const panel = el("div", { class: "side-panel guide about-detail", role: "region" });
+  const cards = items.map(({ key, title }) => el("details", { class: "side-panel guide about-card", "data-key": key },
+    el("summary", {}, el("span", {}, title), el("span", { class: "chev", "aria-hidden": "true" }))));
+  const grid = el("div", { class: "about-cards" }, cards);
+  const place = () => {
+    const at = cards.findIndex((c) => c.open);
+    if (at < 0) { panel.remove(); return; }
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length || 1;
+    const rowEnd = Math.min(Math.ceil((at + 1) / columns) * columns, cards.length) - 1;
+    panel.replaceChildren(items[at].body);
+    panel.setAttribute("aria-label", items[at].title);
+    cards[rowEnd].after(panel);
+  };
+  let saved = null;
+  try { saved = localStorage.getItem("rh_about_open"); } catch {}
+  cards.forEach((card, i) => {
+    card.open = items[i].key === saved;
     card.addEventListener("toggle", () => {
-      if (!card.open) return;
-      for (const other of cards) if (other !== card && other.open) other.open = false;
+      if (card.open) for (const other of cards) if (other !== card) other.open = false;
+      try { localStorage.setItem("rh_about_open", cards.find((c) => c.open)?.dataset.key || ""); } catch {}
+      place();
     });
-  }
-  return el("div", { class: "about-cards" }, cards);
+  });
+  addEventListener("resize", place);
+  requestAnimationFrame(place);
+  return grid;
 }
 
 // Mode and router

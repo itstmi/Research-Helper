@@ -446,8 +446,10 @@ label.check input { width: 18px; height: 18px; margin: 2px 0 0; padding: 0; acce
 .how li:not(:last-child)::after { content: ""; position: absolute; left: 15px; top: 32px; bottom: 2px; width: 1px; background: var(--line); }
 .how strong { color: var(--paper); }
 .how span { color: var(--muted); font-size: 14.5px; }
-.about-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-flow: row dense; gap: 14px; align-items: start; margin-top: 14px; }
-.about-cards > details[open] { grid-column: 1 / -1; }
+.about-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; align-items: start; margin-top: 14px; }
+.about-cards > .about-card[open] { border-color: var(--lamp); }
+.about-cards > .about-detail { grid-column: 1 / -1; }
+.about-detail .guide-body { max-height: 420px; border-top: 0; padding-top: 14px; }
 @media (max-width: 900px) { .about-intro, .about-cards { grid-template-columns: 1fr; } }
 .about-intro { align-items: stretch; }
 .about-intro .panel { margin: 0; }
