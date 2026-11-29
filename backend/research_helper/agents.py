@@ -34,6 +34,8 @@ Guidance:
   - topic or dois: no "upon request" sentence and no public data means route none.
   - marked: the researcher has confirmed the sentence. Use route request even if the sentence is missing.
 - After route found or none the case is already closed; only record your decision.
+- If the email waits for the researcher's approval, nothing has been sent yet: set the step request with state
+  working. Approving sends it and starts the 14 day wait, so do not say it was sent.
 - After a request, wait 14 days (336 hours) for a reply before the reminder.
 - After an unanswered reminder, wait 7 days, then try one co-author. After that, if the journal has a data
   policy and an editor address, write to the editor once; otherwise close the case.

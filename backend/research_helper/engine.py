@@ -75,7 +75,9 @@ class Engine:
         """One scheduler round: deliver mail, then wake every case that is due."""
         # Reading the mailbox talks to Google, so it runs off the event loop.
         for item in await asyncio.to_thread(self.mail.fetch_new):
-            self.db.update_case(item["case_id"], next_wake_at=self.db.now().isoformat(timespec="seconds"))
+            # A reply always gets read, whatever the case was waiting for.
+            self.db.update_case(item["case_id"], state="working",
+                                next_wake_at=self.db.now().isoformat(timespec="seconds"))
             self.db.log_event("mailbox", "reply_received", {"message_id": item["message_id"]}, case_id=item["case_id"])
         searches = [self._search_one(review_id) for review_id in self.db.searching_reviews()]
         due = [c["id"] for c in self.db.due_cases()

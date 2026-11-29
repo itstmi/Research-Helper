@@ -165,6 +165,11 @@ def _build_tools(ctx):
         if step != "closed" and state not in ("closed", "data_received"):
             wake = (db.now() + timedelta(hours=max(wake_in_hours, 0))).isoformat(timespec="seconds")
         fields = {"step": step, "state": state, "next_wake_at": wake}
+        held = any(m["status"] == "awaiting_approval" for m in db.list_messages(case_id))
+        if held and state != "closed":
+            # Nothing has gone out yet, so there is nothing to wait for. Approving sends the email
+            # and sets the wait from the real send time.
+            fields.update(state="working", next_wake_at=None)
         if case["data_route"] is None:
             # A case must always land in a group: written to means request, closed without an email means none.
             asked = any(m["direction"] == "out" for m in db.list_messages(case_id))
@@ -173,8 +178,14 @@ def _build_tools(ctx):
             elif state == "closed":
                 fields["data_route"] = "none"
         db.update_case(case_id, **fields)
-        log(case_id, "orchestrator", "next_step", {"step": step, "state": state, "wake_at": wake, "reason": reason})
-        return {"ok": True, "step": step, "state": state, "wake_at": wake}
+        if held and state != "closed":
+            reason = f"{reason} (The email waits for the researcher's approval. The wait starts when it is sent.)"
+        log(case_id, "orchestrator", "next_step", {"step": step, "state": fields["state"],
+                                                   "wake_at": fields["next_wake_at"], "reason": reason})
+        result = {"ok": True, "step": step, "state": fields["state"], "wake_at": fields["next_wake_at"]}
+        if held and state != "closed":
+            result["note"] = "The email waits for the researcher's approval. Approving sends it and sets the wait, so do nothing more now."
+        return result
 
     def set_data_route(case_id: int, route: str, reason: str, link_urls: list[str]) -> dict:
         """Decide how the researcher gets this paper's data. route: found (the data is already public: give the
@@ -548,5 +559,9 @@ def approve_review(db, mail, researcher_id, review_id):
         to = db.get_setting(f"pending_to_{row['id']}")
         mail.send(row["case_id"], to, row["subject"], row["body"], kind=row["kind"], message_id=row["id"])
         db.log_event("researcher", "approved_email", {"message_id": row["id"], "to": to}, case_id=row["case_id"])
+        # The wait counts from the real send: 14 days after a request, 7 after anything else.
+        hours = 336 if row["kind"] == "request" else 168
+        wake = (db.now() + timedelta(hours=hours)).isoformat(timespec="seconds")
+        db.update_case(row["case_id"], state="waiting_reply", next_wake_at=wake)
         sent.append(row["id"])
     return sent

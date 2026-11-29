@@ -71,7 +71,9 @@ export function describe(event) {
     case "data_checked":
       return { ...base, icon: "🧪", text: d.complete ? "Data checked: complete." : "Data checked: gaps found.", why: d.gaps };
     case "decision":
-      return { ...base, icon: "🧭", text: d.decision, why: d.reason };
+      // Agents sometimes name a decision like a code word (reminder_sent); show it as words.
+      return { ...base, icon: "🧭", text: /^[a-z]+(_[a-z]+)+$/.test(d.decision || "")
+        ? d.decision.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()) + "." : d.decision, why: d.reason };
     case "next_step":
       return { ...base, icon: "⏳", text: `Next step: ${d.step}, ${d.state.replace("_", " ")}.`, why: d.reason };
     case "approved_email":

@@ -66,3 +66,31 @@ def test_search_that_ends_without_finish_is_closed(tmp_path):
     asyncio.run(engine.search(review))
     assert db.get_review_by_id(review)["search_state"] == "done"
     assert [e["action"] for e in db.list_review_events(review, researcher)] == ["search_started", "search_finished"]
+
+
+def test_reply_wakes_a_case_whatever_it_waited_for(tmp_path):
+    db = Database(tmp_path / "r.db")
+    researcher = db.add_researcher("r@uni.edu.pk", "R")
+    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.1/r")
+    db.update_case(case, state="waiting_researcher", next_wake_at=None)
+
+    class OneReply:
+        def fetch_new(self):
+            return [{"case_id": case, "message_id": 1}]
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.case_locks = db, OneReply(), {}
+    seen = []
+
+    async def fake_wake(case_id, reason):
+        seen.append(case_id)
+
+    engine.wake = fake_wake
+
+    async def go():
+        Engine.slots = asyncio.Semaphore(4)
+        await engine.tick()
+
+    asyncio.run(go())
+    assert seen == [case]

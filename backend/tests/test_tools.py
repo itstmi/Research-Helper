@@ -45,9 +45,15 @@ def test_first_email_waits_for_approval_then_sends(tools):
     result = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)
     assert result["status"] == "awaiting_approval"
 
+    # Waiting for a reply makes no sense before the email is out, and the case must not sleep forever.
+    held = t["set_next_step"](case, "request", "waiting_reply", 336, "test")
+    assert held["state"] == "working" and held["wake_at"] is None and "note" in held
+
     approve_review(db, mail, researcher, db.list_reviews(researcher)[0]["id"])
     statuses = [m["status"] for m in db.list_messages(case)]
     assert statuses == ["sent"]
+    after = db.get_case(case)
+    assert after["state"] == "waiting_reply" and after["next_wake_at"] is not None
 
     again = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)
     assert "A request was already sent for this case" in again["problems"]
