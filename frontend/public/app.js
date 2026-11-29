@@ -313,7 +313,8 @@ async function newReviewPage() {
     el("label", {}, "Topic of your review",
       el("textarea", { name: "topic", rows: 3, maxlength: 300, placeholder: "Vitamin D supplementation and sputum conversion in adults with pulmonary TB" })),
     el("label", {}, "How many papers the agents should find (1 to 100)",
-      el("input", { name: "paper_target", type: "number", min: 1, max: 100, value: 25 })));
+      el("input", { name: "paper_target", type: "number", min: 1, max: 100, value: 25 })),
+    sandbox() ? el("p", { class: "muted small" }, "The sandbox holds ten made-up health papers, so here the paper finder searches only those. A live review searches real papers in every field for any topic") : null);
   const listFields = el("div", { class: "stack" },
     sandbox() ? el("p", { class: "muted small" }, "The sandbox uses its own made-up papers, so there is nothing to paste.")
       : el("label", {}, "DOIs of your papers, one per line (up to 100)",
@@ -534,7 +535,7 @@ function paperRow(c, links) {
       el("div", { class: "found" }, links && links.length ? dataLinks(links) : el("span", { class: "faint" }, "Open the paper for the links")),
       el("div", { class: "meta" }, pill("found"), fullTextLink(c))));
   }
-  const status = g === "request" ? pill(c.state) : pill(g);
+  const status = c.awaiting_approval ? el("span", { class: "pill lamp" }, "approve the email") : g === "request" ? pill(c.state) : pill(g);
   return el("li", {}, el("a", { href: `#/papers/${c.id}` },
     el("div", { class: "title" }, el("strong", {}, c.title || "Reading the paper…"), el("span", { class: "doi" }, c.doi)),
     g === "request" ? stepTracker(c.step, true) : el("span", { class: "faint" }, g === "none" ? "Counted in your report" : "Agents are reading it"),
@@ -551,6 +552,14 @@ function searchProgress(review, cases) {
   }
   if (reading) lines.push(`The agents are reading ${reading} ${reading === 1 ? "paper" : "papers"} and sorting them by how you can get the data`);
   return lines.length ? el("div", { class: "notice progress", role: "status" }, lines.map((t) => el("p", {}, t))) : null;
+}
+
+function approvalNotice(cases) {
+  const waiting = cases.filter((c) => c.awaiting_approval).length;
+  if (!waiting) return null;
+  return el("div", { class: "notice progress", role: "status" },
+    el("p", {}, `${waiting === 1 ? "One email is" : `${waiting} emails are`} ready and ${waiting === 1 ? "waits" : "wait"} for you. Nothing is sent until you read and approve ${waiting === 1 ? "it" : "them"}`),
+    el("p", {}, el("a", { href: "#/emails" }, "Read and approve on the Emails page")));
 }
 
 async function papersData(review) {
@@ -575,7 +584,7 @@ async function papersPage(query) {
 
   const fill = ([all, feed]) => {
     const wakes = all.filter((c) => group(c) === "request").map((c) => c.next_wake_at).filter(Boolean).sort();
-    slots.progress.replaceChildren(searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
+    slots.progress.replaceChildren(approvalNotice(all) || "", searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
     slots.agents.replaceChildren(feed.events.length
       ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map(feedLine))
       : el("p", { class: "side-note" }, "Nothing has happened yet."));

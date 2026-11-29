@@ -338,7 +338,8 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
 @app.get("/api/reviews/{review_id}/cases")
 def cases(review_id: int, space=Depends(workspace), researcher=Depends(current_researcher)):
     owned_review(space, review_id, researcher)
-    return [c | {"data_links": space.db.list_data_links(c["id"]) if c["data_route"] == "found" else []}
+    return [c | {"data_links": space.db.list_data_links(c["id"]) if c["data_route"] == "found" else [],
+                 "awaiting_approval": any(m["status"] == "awaiting_approval" for m in space.db.list_messages(c["id"]))}
             for c in space.db.list_cases(review_id, researcher["id"])]
 
 
