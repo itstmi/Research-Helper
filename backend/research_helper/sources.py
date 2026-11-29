@@ -219,17 +219,18 @@ def parse_jats(xml_text):
 
 _STATEMENT_RE = re.compile(
     r"(data\s+availability(?:\s+statement)?|availability\s+of\s+data(?:\s+and\s+materials?)?|data\s+sharing(?:\s+statement)?"
-    r"|data\s+access(?:ibility)?\s+statement)\s*[:.\n]?\s*(.{20,600}?)(?=\n\s*\n|\b(?:acknowledg|funding|conflicts?\s+of|"
-    r"competing\s+interests|author\s+contributions|references|ethics)\b|$)",
+    r"|data\s+access(?:ibility)?\s+statement)\s*(?::|\.|\n)\s*(.{3,600}?)(?=\n\s*\n|\b(?:acknowledg|funding|conflicts?\s+of|"
+    r"competing\s+interests|author\s+contributions|references|ethics|institutional\s+review)|$)",
     re.IGNORECASE | re.DOTALL)
+_DATA_WORD_RE = re.compile(r"\b(data|dataset|datasets|data\s*sets|raw\s+files?|materials?)\b", re.IGNORECASE)
 
 
 def find_data_statement(text):
     """The data availability statement in plain text (PDFs, repository text), if the paper has one."""
     for match in _STATEMENT_RE.finditer(text or ""):
         body = " ".join(match.group(2).split())
-        if len(body) >= 20:
-            return f"{match.group(1).strip()}: {body}"
+        if len(body) >= 3:
+            return f"{' '.join(match.group(1).split())}: {body}"
     return None
 
 
@@ -240,13 +241,18 @@ def parse_tei(xml_text):
                      if isinstance(node.tag, str) and node.tag.split("}")[-1] in ("titleStmt", "author", "p", "head", "note", "email"))
 
 
-def find_upon_request(text):
-    match = _UPON_REQUEST_RE.search(text or "")
-    if not match:
-        return None
-    start = max(0, match.start() - 200)
-    end = min(len(text), match.end() + 100)
-    return text[start:end].strip()
+def find_upon_request(text, in_data_statement=False):
+    """A sentence offering data on request. Offers of other things (code, coefficients) do not count,
+    unless the text is the paper's data availability statement, where every offer is about data."""
+    for match in _UPON_REQUEST_RE.finditer(text or ""):
+        start = max(0, match.start() - 200)
+        end = min(len(text), match.end() + 100)
+        # The sentence that holds the match must talk about data.
+        sentence_start = max(text.rfind(".", start, match.start()), text.rfind("\n", start, match.start())) + 1
+        sentence_end = min([i for i in (text.find(".", match.end()), text.find("\n", match.end())) if i != -1] or [end])
+        if in_data_statement or _DATA_WORD_RE.search(text[sentence_start:sentence_end]):
+            return " ".join(text[start:end].split())
+    return None
 
 
 def email_in_source(email, source_text):

@@ -102,7 +102,8 @@ def build_tools(ctx):
         paper = _paper(ctx, case) if case else None
         if not paper:
             return {"error": "Paper not found. Check the DOI."}
-        found = find_upon_request(paper.get("statement") or paper["text"])
+        found = (find_upon_request(paper["statement"], in_data_statement=True) if paper.get("statement")
+                 else find_upon_request(paper["text"]))
         if case["statement"] is None:
             db.update_case(case_id, title=paper["title"], statement=found)
         view = {k: v for k, v in paper.items() if k != "sources"}

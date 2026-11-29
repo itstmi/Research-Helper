@@ -215,3 +215,20 @@ def test_openalex_copy_url_never_keeps_the_key():
     assert paper["source_url"] == "https://content.openalex.org/works/W123.grobid-xml"
     assert "SECRET" not in str(paper)
     assert asked == ["https://content.openalex.org/works/W123.grobid-xml?api_key=SECRET"]
+
+
+def test_offers_that_are_not_data_do_not_count():
+    from research_helper.sources import find_data_statement, find_upon_request
+    footnote = "[5] The coefficients are not reported owing to space constraint but can be provided upon request.\nHighlights"
+    assert find_upon_request(footnote) is None
+    assert find_upon_request("Data can be obtained from authors on request.") is not None
+    assert find_data_statement("Data Availability Statement: Not applicable.\n\nAcknowledgments: thanks") == \
+        "Data Availability Statement: Not applicable."
+    assert find_data_statement("Poor data availability is a problem in rural areas") is None
+
+
+def test_any_offer_counts_inside_the_data_statement():
+    from research_helper.sources import find_upon_request
+    statement = ("Data Availability Statement: The data are not publicly available due to ethical restrictions."
+                 "De-identified excerpts may be provided upon reasonable request.")
+    assert find_upon_request(statement, in_data_statement=True) is not None

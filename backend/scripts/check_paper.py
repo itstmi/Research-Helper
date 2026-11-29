@@ -34,7 +34,8 @@ def main(dois):
             print(f"  tried {step['source']}: {step['result']}")
         print("Full text from:", paper["full_text_source"], paper["source_url"] if paper["full_text_found"] else "")
         print("Data statement:", (paper["statement"] or "None")[:400])
-        print("Upon request sentence:", find_upon_request(paper["statement"] or paper["text"]))
+        print("Upon request sentence:", find_upon_request(paper["statement"], in_data_statement=True) if paper["statement"]
+              else find_upon_request(paper["text"]))
         for source in paper["sources"]:
             for snippet in email_snippets(source["text"]):
                 print(f"  email [{source['name']}]: {snippet}")
