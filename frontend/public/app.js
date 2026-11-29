@@ -524,7 +524,9 @@ function dataLinks(links) {
 }
 
 function fullTextLink(c) {
-  return safeHref(c.fulltext_url) ? el("a", { class: "faint", href: c.fulltext_url, target: "_blank", rel: "noopener" }, "Free full text") : null;
+  // A plain DOI page is already shown next to it, so only a real full text link counts.
+  const plain = c.fulltext_url && /^https?:\/\/(dx\.)?doi\.org\//i.test(c.fulltext_url);
+  return safeHref(c.fulltext_url) && !plain ? el("a", { class: "faint", href: c.fulltext_url, target: "_blank", rel: "noopener" }, "Free full text") : null;
 }
 
 function paperRow(c, links) {
@@ -655,10 +657,13 @@ async function paperPage(id) {
   const data = await api(`/api/cases/${id}`);
   if (!still()) return;
   const c = data.case;
+  const awaiting = data.messages.some((m) => m.status === "awaiting_approval");
+  const waiting = awaiting ? await api(`/api/reviews/${c.review_id}/pending`) : null;
+  if (!still()) return;
   show(
     el("p", { class: "back" }, el("a", { href: "#/papers" }, "All papers")),
     head(c.title || "Reading the paper…", null),
-    el("div", { class: "paper-meta" }, group(c) === "request" ? pill(c.state) : pill(group(c)),
+    el("div", { class: "paper-meta" }, awaiting ? el("span", { class: "pill lamp" }, "approve the email") : group(c) === "request" ? pill(c.state) : pill(group(c)),
       el("a", { href: `https://doi.org/${c.doi}`, target: "_blank", rel: "noopener" }, c.doi),
       fullTextLink(c),
       c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null),
@@ -667,6 +672,7 @@ async function paperPage(id) {
       el("p", { class: "muted" }, "Download it from the source and check it yourself. The tool does not open these files"),
       dataLinks(data.data_links)) : null,
     group(c) === "request" ? stepTracker(c.step) : null,
+    waiting ? approvePanel(c.review_id, waiting) : null,
     el("div", { class: "detail" },
       el("section", { class: "thread", "aria-label": "Correspondence" }, el("h2", {}, "Correspondence"),
         data.messages.length ? data.messages.map(letter) : el("p", { class: "muted" }, {
@@ -693,6 +699,26 @@ async function paperPage(id) {
 }
 
 // Emails waiting for approval
+
+function approvePanel(reviewId, { emails, can_send: canSend }) {
+  const n = emails.length;
+  const result = el("div", { class: "approve-result", role: "status" });
+  const approve = el("button", { type: "button", disabled: !canSend, onclick: async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await api(`/api/reviews/${reviewId}/approve`, { method: "POST" });
+      result.textContent = `Approved. ${r.sent} ${r.sent === 1 ? "email" : "emails"} sent. Later emails follow the same rules without asking again.`;
+      setTimeout(() => { if (location.hash.startsWith("#/papers/")) route(); }, 1500);
+    } catch (error) { result.textContent = error.message; e.target.disabled = false; }
+  } }, `Approve and send ${n === 1 ? "this email" : `${n} emails`}`);
+  return el("section", { class: "panel approve-here" },
+    el("h2", {}, "This email waits for you"),
+    el("p", {}, "Read the request below. Nothing is sent until you approve it.",
+      n > 1 ? ` Approving sends all ${n} waiting emails of this review, the same as on the Emails page.` : ""),
+    canSend ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send it. Until then it stays here as a draft. ",
+      el("a", { href: "#/account" }, "Go to Account")),
+    el("div", { class: "row actions" }, approve, el("a", { class: "more", href: "#/emails" }, "Check it on the Emails page"), result));
+}
 
 function checks(body) {
   const me = state.me;

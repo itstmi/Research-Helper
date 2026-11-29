@@ -53,7 +53,7 @@ def _paper(ctx, case):
             "authors": [{"name": a["name"], "corresponding": a["corresponding"]} for a in paper["authors"]],
             "reported": paper["reported"], "source_url": f"sandbox://{case['doi']}",
             "data_links": data_links_in(paper["statement"], case["doi"]) + paper.get("datasets", []),
-            "fulltext_url": f"https://doi.org/{case['doi']}", "fulltext_is_free": False,
+            "fulltext_url": None, "fulltext_is_free": False,
         }
     if not ctx.sources:
         return None
