@@ -522,3 +522,11 @@ label.check input { width: 18px; height: 18px; margin: 2px 0 0; padding: 0; acce
 
 .statement.asked { white-space: pre-wrap; }
 .row.actions.no-print { margin: 4px 0 18px; }
+
+/* Account: delete, closed by default and away from the everyday buttons */
+.danger-zone { margin-top: 28px; border-color: #e7a08a55; }
+.danger-zone summary { cursor: pointer; color: var(--warn); font-weight: 700; }
+.danger-zone p { color: var(--muted); }
+.danger-zone input { width: 100%; max-width: 420px; }
+button.danger { background: var(--warn); border-color: var(--warn); color: var(--night); }
+button.danger:disabled { opacity: .45; cursor: not-allowed; }

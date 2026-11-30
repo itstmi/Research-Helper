@@ -144,3 +144,35 @@ def test_update_researcher(tmp_path):
     db.update_researcher(rid, "New Name", "0000-0002-1825-0097", "New Uni", None)
     r = db.get_researcher(rid)
     assert (r["name"], r["institution"], r["supervisor"], r["email"]) == ("New Name", "New Uni", None, "x@uni.edu.pk")
+
+
+def test_delete_researcher_removes_everything_of_theirs_and_nothing_else(tmp_path):
+    from research_helper.files import store_file
+    db = Database(tmp_path / "d.db")
+    gone, kept = db.add_researcher("gone@uni.edu.pk", "Gone"), db.add_researcher("kept@uni.edu.pk", "Kept")
+    for who in (gone, kept):
+        review = db.add_review(who, "R", prospero_id="CRD42026000001")
+        case = db.add_case(review, f"10.1/{who}")
+        contact = db.add_contact(case, f"a{who}@example.org", "corresponding", "x", "x")
+        message = db.add_message(case, "out", "Dear", status="awaiting_approval", contact_id=contact, kind="request")
+        db.set_setting(f"pending_to_{message}", "a@example.org")
+        db.set_setting(f"review_{review}_approved", "yes")
+        store_file(db, tmp_path / "files", case, "data.csv", "a,b\n1,2\n", message_id=message)
+        db.log_event("orchestrator", "decision", {"decision": "x"}, case_id=case)
+        run = db.start_run("orchestrator", "why", "in", review_id=review, case_id=case)
+        db.add_run_step(run, "orchestrator", "thinking", None, "t")
+        db.add_session(f"token{who}", who, "2999-01-01")
+        db.save_gmail_account(who, f"mail{who}@gmail.com", "sealed")
+        db.save_gmail_thread(case, who, f"a{who}@example.org", "t1", None, [])
+        db.log_event("researcher", "gmail_connected", {"email": f"mail{who}@gmail.com"})
+    paths = db.delete_researcher(gone)
+    assert len(paths) == 1
+    with db.connect() as conn:
+        tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
+        counts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+        settings = [r[0] for r in conn.execute("SELECT key FROM settings")]
+    for table in ("researchers", "reviews", "cases", "contacts", "messages", "files", "runs", "run_steps", "sessions",
+                  "gmail_accounts", "gmail_threads"):
+        assert counts[table] == 1, table
+    assert counts["events"] == 2 and len(settings) == 2
+    assert db.get_researcher(kept) and db.get_researcher(gone) is None

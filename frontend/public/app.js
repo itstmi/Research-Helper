@@ -1026,7 +1026,34 @@ async function accountPage(query = "") {
       location.hash = "#/login";
       route();
     } }, "Log out")),
+    deletePanel(m),
   ], side, "account"));
+}
+
+// Deleting the account removes everything at once. Typing the login email first means it never happens by a slip.
+function deletePanel(m) {
+  const input = el("input", { type: "email", autocomplete: "off", placeholder: m.email, "aria-label": "Type your email to confirm" });
+  const result = el("p", { class: "approve-result", role: "status" });
+  const button = el("button", { type: "button", class: "danger", disabled: true, onclick: async () => {
+    button.disabled = true;
+    try {
+      await api("/api/me/delete", { method: "POST", body: { confirm_email: input.value } });
+      state.me = null;
+      state.reviewId = null;
+      try { for (const key of ["rh_review_live", "rh_review_sandbox", "rh_mode"]) localStorage.removeItem(key); } catch {}
+      setChrome("");
+      show(emptyState("Your account is deleted",
+        "Your reviews, emails, files, the agents' records, your sandbox and your Gmail connection are gone. Thank you for trying Research Helper.",
+        el("a", { class: "more", href: "#/signup" }, "Create a new account")));
+    } catch (error) { result.textContent = error.message; button.disabled = false; }
+  } }, "Delete my account");
+  input.addEventListener("input", () => { button.disabled = input.value.trim().toLowerCase() !== m.email.toLowerCase(); });
+  return el("details", { class: "panel danger-zone" },
+    el("summary", {}, "Delete my account"),
+    el("p", {}, "This deletes everything at once and cannot be undone: your live and sandbox reviews, every email the agents wrote or received, the data files, every agent step on record and your Gmail connection. Google is told to cancel the permission too."),
+    el("p", { class: "muted small" }, "Emails already in authors' inboxes stay there. Download your report first if you need it."),
+    el("label", {}, `Type ${m.email} to confirm`, input),
+    el("div", { class: "row actions" }, button, result));
 }
 
 // Account details: shown as a list, with an Edit button that turns it into a form saved on the server.

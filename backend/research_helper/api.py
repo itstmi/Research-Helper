@@ -6,6 +6,7 @@ import hmac
 import logging
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 from contextlib import asynccontextmanager
@@ -316,6 +317,61 @@ def update_me(data: Profile, researcher=Depends(current_researcher)):
     live_db.update_researcher(researcher["id"], name, data.orcid, institution, supervisor or None)
     live_db.log_event("researcher", "profile_updated", {"fields": ["name", "orcid", "institution", "supervisor"]})
     return {"researcher": live_db.get_researcher(researcher["id"])}
+
+
+class DeleteAccount(BaseModel):
+    # The researcher types their own login email, so the account is never deleted by a slip of the finger.
+    confirm_email: str = Field(max_length=254)
+
+
+def _remove_files(paths):
+    for path in paths:
+        try:
+            Path(path).unlink(missing_ok=True)
+        except OSError:
+            log.warning("Could not delete a stored file")
+
+
+def _remove_sandbox(researcher_id):
+    """The researcher's own sandbox: its database file and its files folder."""
+    SANDBOXES.pop(researcher_id, None)
+    db_path = config.SANDBOX_DIR / f"researcher_{researcher_id}.db"
+    for path in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
+        path.unlink(missing_ok=True)
+    shutil.rmtree(config.SANDBOX_DIR / f"researcher_{researcher_id}_files", ignore_errors=True)
+
+
+@app.post("/api/me/delete")
+async def delete_account(data: DeleteAccount, response: Response, researcher=Depends(current_researcher)):
+    """Delete the account and everything in it: live reviews, emails, files, the agents' records, the sandbox,
+    the old shared sandbox's copy and the Gmail connection. It cannot be undone."""
+    if data.confirm_email.strip().lower() != researcher["email"].lower():
+        raise HTTPException(400, "Type the email you log in with to confirm")
+    sandbox = SANDBOXES.get(researcher["id"])
+    if SPACES["live"].lock.locked() or (sandbox and sandbox.lock.locked()):
+        raise HTTPException(409, "The agents are working right now. Try again in a minute.")
+    account = live_db.get_gmail_account(researcher["id"])
+    if account:
+        gmail.forget(researcher["id"])
+        try:
+            if gmail.configured:
+                await asyncio.to_thread(gmail.revoke, gmail.refresh_token(account))
+        except GmailError:
+            log.warning("Could not revoke the Gmail token, it is deleted here anyway")
+    async with SPACES["live"].lock:
+        _remove_files(live_db.delete_researcher(researcher["id"]))
+    if sandbox:
+        async with sandbox.lock:
+            # A round that was already queued for this sandbox finds no agents and stops.
+            sandbox.engine = None
+            _remove_sandbox(researcher["id"])
+    else:
+        _remove_sandbox(researcher["id"])
+    if config.LEGACY_SANDBOX_DB.exists():
+        _remove_files(Database(config.LEGACY_SANDBOX_DB).delete_researcher(researcher["id"]))
+    response.delete_cookie(SESSION_COOKIE)
+    log.info("An account was deleted at the researcher's request")
+    return {"ok": True}
 
 
 @app.get("/api/activity")

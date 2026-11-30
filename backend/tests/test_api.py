@@ -226,3 +226,33 @@ def test_a_new_sandbox_review_starts_at_the_real_time(client, api):
     db.skip_time(500)
     client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234", "papers": 1})
     assert db.get_setting("clock_offset_hours") == "0"
+
+
+def test_researcher_deletes_their_account_and_everything_in_it(api):
+    from fastapi.testclient import TestClient
+    me_client = TestClient(api.app, base_url="https://testserver")
+    assert signup(me_client, "leaving@uni.edu.pk").status_code == 200
+    me = me_client.get("/api/me").json()["researcher"]
+    live = me_client.post("/api/reviews", json={"title": "Live review", "prospero_id": "CRD420260001234", "dois": ["10.1000/abc"]})
+    sandbox = me_client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234", "papers": 2})
+    assert live.status_code == sandbox.status_code == 200
+    space = api.sandbox_for(me["id"])
+    from research_helper.files import store_file
+    case = space.db.list_cases(sandbox.json()["id"], me["id"])[0]["id"]
+    stored = store_file(space.db, space.files_dir, case, "data.csv", "a,b\n1,2\n")
+    db_file = api.config.SANDBOX_DIR / f"researcher_{me['id']}.db"
+    assert db_file.exists() and space.db.get_file(stored["file_id"])
+
+    stays = TestClient(api.app, base_url="https://testserver")
+    assert signup(stays, "staying@uni.edu.pk").status_code == 200
+    kept = stays.post("/api/reviews?mode=sandbox", json={"title": "Kept review", "prospero_id": "CRD420260001234", "papers": 1})
+
+    assert me_client.post("/api/me/delete", json={"confirm_email": "someone@else.pk"}).status_code == 400
+    assert me_client.post("/api/me/delete", json={"confirm_email": " Leaving@Uni.edu.pk "}).status_code == 200
+    assert me_client.get("/api/me").status_code == 401
+    assert api.live_db.get_researcher(me["id"]) is None and api.live_db.list_reviews(me["id"]) == []
+    assert not db_file.exists() and not (api.config.SANDBOX_DIR / f"researcher_{me['id']}_files").exists()
+    assert me["id"] not in api.SANDBOXES
+    # Logging in again is not possible, and the other researcher keeps everything.
+    assert me_client.post("/api/login", json={"email": "leaving@uni.edu.pk", "password": "a long enough password"}).status_code == 401
+    assert [r["id"] for r in stays.get("/api/reviews?mode=sandbox").json()] == [kept.json()["id"]]

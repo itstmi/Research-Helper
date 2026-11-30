@@ -23,6 +23,7 @@ Research Helper hands this work to a team of AI agents. The researcher gives a t
 - The agents read only the replies to their own emails. The Gmail token is stored encrypted (AES-GCM).
 - Downloads only from public addresses, every redirect checked, 25 MB at most.
 - Each researcher's reviews, files and sandbox are kept apart and checked on every request.
+- A researcher can delete their account from the Account page: reviews, emails, files, the agents' records, the sandbox and the Gmail connection go at once, and the Gmail permission is revoked with Google.
 - A sandbox test lab: 45 made-up papers in eight fields with made-up authors who reply in every way a real author might. Nobody real is emailed.
 
 ## How it is built

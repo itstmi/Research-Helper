@@ -80,6 +80,7 @@ export const GUIDES = {
       ["Mailbox", "Connect Gmail so approved emails go out from your own address. The agents read only the replies to their own requests and you can disconnect any time. The key Google gives us is stored encrypted"],
       ["Notes to you", "When a paper needs you or data arrives, a short note goes from your Gmail to your own address. Nobody else gets it"],
       ["Daily cap", "No more than 40 emails go out in a day so a university mailbox is never flagged for sending too much"],
+      ["Delete my account", "Removes everything at once: your reviews, emails, files, the agents' records, your sandbox and your Gmail connection. Type your email to confirm, so it never happens by mistake. It cannot be undone"],
     ],
   },
   agents: {
@@ -180,6 +181,7 @@ export const SAFEGUARDS = [
   ["Safe downloads", "Pages and files are opened only from public web addresses, every redirect is checked and nothing larger than 25 MB is taken"],
   ["Only you see your reviews", "Each researcher's reviews, files and sandbox are kept apart and checked on every request. A sign-in expires after 12 hours"],
   ["Every step on record", "Every decision, with its reason, and every step of every agent run is kept and shown in the live agent view"],
+  ["Yours to delete", "Delete your account on the Account page and everything goes at once, sandbox included, and Google is told to cancel the Gmail permission"],
   ["Right model for each job", "Each agent can use its own AI model, and the tokens each one uses are counted, so the cost of a review is known"],
 ];
 

@@ -706,6 +706,46 @@ class Database:
                     (run["id"], after_step))]
         return runs[::-1]
 
+    def delete_researcher(self, researcher_id):
+        """Remove a researcher and everything that belongs to them from this database.
+        Returns the paths of their stored files so the caller can delete them from disk."""
+        def ids(conn, sql, params):
+            return [row[0] for row in conn.execute(sql, params)]
+
+        def marks(values):
+            return ",".join("?" * len(values)) or "NULL"
+
+        with self.connect() as conn:
+            person = conn.execute("SELECT email FROM researchers WHERE id = ?", (researcher_id,)).fetchone()
+            account = conn.execute("SELECT email FROM gmail_accounts WHERE researcher_id = ?", (researcher_id,)).fetchone()
+            reviews = ids(conn, "SELECT id FROM reviews WHERE researcher_id = ?", (researcher_id,))
+            cases = ids(conn, f"SELECT id FROM cases WHERE review_id IN ({marks(reviews)})", reviews)
+            messages = ids(conn, f"SELECT id FROM messages WHERE case_id IN ({marks(cases)})", cases)
+            paths = ids(conn, f"SELECT path FROM files WHERE case_id IN ({marks(cases)})", cases)
+            runs = ids(conn, f"SELECT id FROM runs WHERE case_id IN ({marks(cases)}) OR review_id IN ({marks(reviews)})",
+                       cases + reviews)
+            # Children first, so every foreign key is satisfied.
+            conn.execute(f"DELETE FROM run_steps WHERE run_id IN ({marks(runs)})", runs)
+            conn.execute(f"DELETE FROM runs WHERE id IN ({marks(runs)})", runs)
+            conn.execute(f"DELETE FROM events WHERE case_id IN ({marks(cases)}) OR review_id IN ({marks(reviews)})",
+                         cases + reviews)
+            for table in ("sandbox_queue", "files", "messages", "contacts", "data_links", "case_sources", "gmail_threads"):
+                conn.execute(f"DELETE FROM {table} WHERE case_id IN ({marks(cases)})", cases)
+            conn.execute(f"DELETE FROM cases WHERE id IN ({marks(cases)})", cases)
+            conn.execute(f"DELETE FROM reviews WHERE id IN ({marks(reviews)})", reviews)
+            keys = ([f"review_{r}_approved" for r in reviews] + [f"search_seen_{r}" for r in reviews]
+                    + [f"search_count_{r}" for r in reviews] + [f"case_{c}_allowed" for c in cases]
+                    + [f"case_{c}_policy" for c in cases] + [f"pending_to_{m}" for m in messages])
+            conn.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in keys])
+            # Account level log lines that name the person's mailbox.
+            for email in {row["email"] for row in (person, account) if row}:
+                conn.execute("DELETE FROM events WHERE case_id IS NULL AND review_id IS NULL AND agent = 'researcher' "
+                             "AND json_extract(detail, '$.email') = ?", (email,))
+            for table in ("gmail_threads", "gmail_accounts", "oauth_states", "sessions"):
+                conn.execute(f"DELETE FROM {table} WHERE researcher_id = ?", (researcher_id,))
+            conn.execute("DELETE FROM researchers WHERE id = ?", (researcher_id,))
+        return paths
+
     def keep_only_researcher(self, researcher_id):
         """Remove every other researcher's records. Used once when the old shared sandbox is split."""
         others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
