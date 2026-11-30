@@ -166,3 +166,59 @@ def test_account_details_can_be_edited(client):
     client.get("/api/reviews?mode=sandbox")
     from research_helper import api
     assert api.sandbox_for(me["id"]).db.get_researcher(me["id"])["institution"] == "Aga Khan University"
+
+
+def test_researcher_answers_a_paper_that_needs_them(client, api):
+    import base64
+    signup(client, "needs@uni.edu.pk")
+    review_id = client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234",
+                                                               "papers": 3}).json()["id"]
+    me = client.get("/api/me").json()["researcher"]
+    db = api.sandbox_for(me["id"]).db
+    case = next(c for c in db.list_cases(review_id, me["id"]) if c["doi"].endswith(".003"))
+    contact = db.add_contact(case["id"], "sana.malik@example.org", "corresponding", "sandbox://x", "Sana Malik", name="Sana Malik")
+    sent = db.add_message(case["id"], "out", "Dear Dr Malik", status="sent", subject="Data request", kind="request")
+    db.set_message_contact(sent, contact)
+    db.add_message(case["id"], "in", "From: sana.malik@example.org\n\nPlease sign the agreement.", status="labelled",
+                   subject="Re: data request", label="dua_required")
+
+    url = f"/api/cases/{case['id']}/answer?mode=sandbox"
+    assert client.post(url, json={"action": "send", "note": "Signed form attached."}).status_code == 400  # not waiting yet
+    db.update_case(case["id"], state="waiting_researcher", next_wake_at=None)
+    detail = client.get(f"/api/cases/{case['id']}?mode=sandbox").json()
+    assert detail["reply_to"]["email"] == "sana.malik@example.org"
+    bad = client.post(url, json={"action": "send", "note": "Dear Dr Malik, the signed agreement is attached.",
+                                 "file_name": "virus.exe", "file_b64": base64.b64encode(b"x").decode()})
+    assert bad.status_code == 400
+    ok = client.post(url, json={"action": "send", "note": "Dear Dr Malik, the signed agreement is attached.",
+                                "file_name": "agreement.pdf", "file_b64": base64.b64encode(b"%PDF-1.4").decode()})
+    assert ok.status_code == 200
+    after = client.get(f"/api/cases/{case['id']}?mode=sandbox").json()
+    assert after["case"]["state"] == "waiting_reply"
+    assert [f["filename"] for f in after["sent_files"]] == ["agreement.pdf"] and after["files"] == []
+    assert after["messages"][-1]["kind"] == "reply"
+
+
+def test_runs_belong_to_their_owner(client, api):
+    signup(client, "runs@uni.edu.pk")
+    review_id = client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234",
+                                                               "papers": 1}).json()["id"]
+    me = client.get("/api/me").json()["researcher"]
+    db = api.sandbox_for(me["id"]).db
+    run = db.start_run("orchestrator", "a new paper to read", "Case id 1", review_id=review_id)
+    db.add_run_step(run, "orchestrator", "thinking", None, "Reading the paper first.")
+    data = client.get(f"/api/reviews/{review_id}/runs?mode=sandbox").json()
+    assert data["runs"][-1]["steps"][0]["content"] == "Reading the paper first."
+    step_id = data["runs"][-1]["steps"][0]["id"]
+    assert client.get(f"/api/reviews/{review_id}/runs?mode=sandbox&after_step={step_id}").json()["runs"][-1]["steps"] == []
+    signup(client, "other@uni.edu.pk")
+    assert client.get(f"/api/reviews/{review_id}/runs?mode=sandbox").status_code == 404
+
+
+def test_a_new_sandbox_review_starts_at_the_real_time(client, api):
+    signup(client, "clock@uni.edu.pk")
+    me = client.get("/api/me").json()["researcher"]
+    db = api.sandbox_for(me["id"]).db
+    db.skip_time(500)
+    client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234", "papers": 1})
+    assert db.get_setting("clock_offset_hours") == "0"

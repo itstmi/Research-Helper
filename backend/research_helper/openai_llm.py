@@ -90,7 +90,12 @@ def from_output(data):
     """Responses API output as one ADK response."""
     parts = []
     for item in data.get("output") or []:
-        if item.get("type") == "message":
+        if item.get("type") == "reasoning":
+            # A short summary of the model's thinking, shown in the agent view. Never sent back to the model.
+            summary = " ".join(piece.get("text", "") for piece in item.get("summary") or [] if piece.get("text"))
+            if summary.strip():
+                parts.append(types.Part(text=summary.strip(), thought=True))
+        elif item.get("type") == "message":
             for piece in item.get("content") or []:
                 if piece.get("type") == "output_text" and piece.get("text"):
                     parts.append(types.Part.from_text(text=piece["text"]))
@@ -114,6 +119,8 @@ class OpenAIResponses(BaseLlm):
 
     api_key: str = Field(default="", exclude=True, repr=False)
     timeout: float = 120.0
+    # Ask for a thinking summary; turned off by itself for a model that does not reason.
+    reasoning_summary: bool = True
 
     async def generate_content_async(
         self, llm_request: LlmRequest, stream: bool = False
@@ -127,8 +134,15 @@ class OpenAIResponses(BaseLlm):
         tools = _tools(llm_request.config)
         if tools:
             body["tools"] = tools
+        if self.reasoning_summary:
+            body["reasoning"] = {"summary": "auto"}
         async with httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=15.0), trust_env=False) as client:
             response = await client.post(RESPONSES_URL, json=body, headers={"Authorization": f"Bearer {self.api_key}"})
+            if response.status_code == 400 and "reasoning" in response.text.lower() and "reasoning" in body:
+                # This model does not take a reasoning setting; ask again without it and remember.
+                self.reasoning_summary = False
+                body.pop("reasoning")
+                response = await client.post(RESPONSES_URL, json=body, headers={"Authorization": f"Bearer {self.api_key}"})
         if response.status_code != 200:
             try:
                 message = (response.json().get("error") or {}).get("message", "")

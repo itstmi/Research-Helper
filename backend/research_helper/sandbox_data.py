@@ -26,7 +26,7 @@ FIELDS = {
               "behaviour",
 }
 
-# Column kinds: id:<prefix>, group (the study groups), int:a-b, float:a-b, cat:x|y|z
+# Column kinds: id:<prefix>, group (the study groups, named in GROUP_NAMES), int:a-b, float:a-b, cat:x|y|z
 HEALTH_COLUMNS = [("participant_id", "id:P"), ("arm", "group"), ("age", "int:30-69"), ("sex", "cat:F|M"),
                   ("outcome", "int:0-2")]
 
@@ -192,7 +192,7 @@ PAPERS = [
            "Three sites recorded daily PM2.5 for 90 days.",
            [("record_id", "id:R"), ("site", "group"), ("day", "int:1-90"), ("pm25_ug_m3", "float:40-450")]),
     _paper(32, "environment", "Mangrove restoration and fish catch in the Indus delta", "Sandbox Coastal Ecology", 2024,
-           "Data are available upon request.", [_author("Sumaira Baig", "partial")], "catch records", 200, 2,
+           "Data are available upon request.", [_author("Sumaira Baig", "partial_reason")], "catch records", 200, 2,
            "200 catch records were kept near restored and unrestored creeks.",
            [("record_id", "id:R"), ("creek", "group"), ("boat_hours", "float:2-12"), ("catch_kg", "float:5-80")]),
     _paper(33, "environment", "Glacial lake flood risk perception of households in Hunza", "Sandbox Climate Risk", 2023,
@@ -254,6 +254,26 @@ PAPERS = [
     _paper(45, "social", "Changing marriage age in Pakistan: a review of census reports", "Sandbox Gender Studies", 2023,
            "Not applicable.", [_author("Farah Deeba", "yes")], "reports", 0, 1, "Published census reports were reviewed."),
 ]
+
+# The real names of each paper's study groups, as an author would write them in the data file.
+GROUP_NAMES = {
+    1: ["vitamin D", "placebo"], 2: ["zinc", "placebo"], 3: ["metformin", "lifestyle advice"],
+    4: ["health worker visits", "usual care"], 5: ["iron folic acid", "multiple micronutrients"],
+    6: ["mindfulness", "waitlist"], 7: ["probiotic", "placebo"], 8: ["yoga", "usual care"],
+    9: ["counselling", "usual care"], 10: ["breakfast", "no breakfast"],
+    11: ["baseline model", "fine-tuned model"], 12: ["healthy", "leaf rust", "stripe rust"],
+    13: ["AI tutor", "usual homework"], 14: ["logistic", "gradient boosting"],
+    16: ["drip", "flood"], 17: ["zero tillage", "conventional tillage"], 18: ["no biochar", "low biochar", "high biochar"],
+    19: ["voice advice", "no advice"], 21: ["loan", "no loan"], 22: ["migrant member", "no migrant member"],
+    23: ["high outage", "low outage"], 24: ["transfer", "no transfer"], 26: ["Dhatki", "Urdu"],
+    27: ["coached", "uncoached"], 28: ["high screen time", "low screen time"], 29: ["stipend", "no stipend"],
+    31: ["Gulberg", "Shahdara", "Model Town"], 32: ["restored", "unrestored"], 33: ["near the lake", "far from the lake"],
+    34: ["summer", "winter"], 36: ["cleaned", "uncleaned"], 37: ["0 percent ash", "10 percent ash", "20 percent ash"],
+    38: ["normal", "tampered"], 39: ["fixed", "adaptive"], 40: ["trained", "not trained"],
+    41: ["high use", "low use"], 42: ["regular user", "non user"], 43: ["moved", "stayed"], 44: ["live-in", "live-out"],
+}
+for _p in PAPERS:
+    _p["group_names"] = GROUP_NAMES.get(int(_p["doi"][-3:]), ["group 1", "group 2", "group 3"])[: _p["reported"]["groups"]]
 
 # A DOI list review in the sandbox uses the health papers, which show every reply scenario.
 SHOWCASE = 10
@@ -318,12 +338,12 @@ def full_text(paper):
     return "\n".join(lines)
 
 
-def _value(kind, n, groups):
+def _value(kind, n, names):
     name, _, spec = kind.partition(":")
     if name == "id":
         return f"{spec}{n:03d}"
     if name == "group":
-        return chr(ord("A") + n % groups)
+        return names[n % len(names)]
     if name == "int":
         low, high = (int(x) for x in spec.rsplit("-", 1))
         return str(low + (n * 7) % (high - low + 1))
@@ -334,28 +354,80 @@ def _value(kind, n, groups):
     return options[n % len(options)]
 
 
-def _csv(paper, rows=None, groups=None):
-    rows = paper["reported"]["rows"] if rows is None else rows
-    groups = groups or paper["reported"]["groups"]
+def _csv(paper, only=None):
+    """The paper's dataset with every reported row; only keeps the rows of those group numbers."""
+    names = paper["group_names"]
     header = ",".join(name for name, _ in paper["columns"])
-    body = [",".join(_value(kind, n, groups) for _, kind in paper["columns"]) for n in range(1, rows + 1)]
+    body = [",".join(_value(kind, n, names) for _, kind in paper["columns"])
+            for n in range(1, paper["reported"]["rows"] + 1) if only is None or n % len(names) in only]
     return "\n".join([header] + body) + "\n"
 
 
-# Each scenario: list of (hours after our email, reply). A reply may carry a file.
+UNITS = [("_kg_acre", "kg per acre"), ("_t_ha", "tonnes per hectare"), ("_pkr", "in Pakistani rupees"),
+         ("_pct", "percent"), ("_ug_m3", "micrograms per cubic metre"), ("_mpa", "megapascals"), ("_kwh", "kWh"),
+         ("_w_m2", "watts per square metre"), ("_acres", "acres"), ("_s", "seconds"), ("_g", "grams"), ("_kg", "kg")]
+
+
+def codebook(paper):
+    """The short column description a careful author sends with the data. No commas, so it never reads as a table."""
+    lines = [f"Columns of the data file for: {paper['title']}", f"One row is one of the {paper['reported']['unit']}", ""]
+    for name, kind in paper["columns"]:
+        base, _, spec = kind.partition(":")
+        if base == "id":
+            text = "anonymised code (no names)"
+        elif base == "group":
+            text = "study group: " + " or ".join(paper["group_names"])
+        elif base == "cat":
+            text = "one of: " + " or ".join(spec.split("|"))
+        else:
+            words, unit = name, ""
+            for suffix, label in UNITS:
+                if name.endswith(suffix):
+                    words, unit = name[: -len(suffix)], f" ({label})"
+                    break
+            text = words.replace("_", " ") + unit
+        lines.append(f"{name}: {text}")
+    return "\n".join(lines) + "\n"
+
+
+def _files(paper, name, only=None):
+    return [{"name": name, "content": _csv(paper, only)}, {"name": "columns.txt", "content": codebook(paper)}]
+
+
+# Each scenario: list of (hours after our email, reply). A reply may carry files.
 def replies_for(scenario, paper, author, kind):
     first = author["name"].split()[0]
+    names = paper["group_names"]
     if scenario == "bounce":
         return [(0, {"from": "mailer-daemon@example.org", "subject": "Delivery Status Notification (Failure)",
                      "body": f"Your message to {author['email']} could not be delivered. The address does not exist."})]
+    if kind == "reply" and scenario in ("dua", "protocol"):
+        # The researcher sent the signed agreement or the protocol: the data follows.
+        return [(48, {"subject": "Re: data request", "body": "Thank you, that is all we needed. The anonymised data and "
+                      f"a description of the columns are attached.\n\n{author['name']}",
+                      "files": _files(paper, "study_data.csv")})]
+    if kind == "reply" and scenario == "partial":
+        return [(48, {"subject": "Re: data request", "body": f"Here is the {names[1]} group as well, in the same format.\n\n"
+                      f"{first}", "files": [{"name": f"{names[1].replace(' ', '_')}_group.csv",
+                                            "content": _csv(paper, {1})}]})]
+    if kind == "reply" and scenario in ("yes", "coauthor_has_it", "ooo_then_yes"):
+        return [(24, {"subject": "Re: data request", "body": "Everything I have is in the files I sent. The columns file "
+                      f"explains each column.\n\n{first}"})]
     if scenario == "yes":
-        return [(72, {"subject": "Re: data request", "body": f"Dear colleague,\n\nPlease find the anonymised dataset attached. "
-                      f"Good luck with your review.\n\n{author['name']}",
-                      "file": {"name": "dataset.csv", "content": _csv(paper)}})]
+        return [(72, {"subject": "Re: data request", "body": f"Dear colleague,\n\nPlease find the anonymised dataset and "
+                      f"a short description of the columns attached. Good luck with your review.\n\n{author['name']}",
+                      "files": _files(paper, "dataset.csv")})]
     if scenario == "partial":
-        return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nI can only share the data for one of the two groups, "
-                      f"attached.\n\n{first}",
-                      "file": {"name": "one_group.csv", "content": _csv(paper, paper["reported"]["rows"] // 2, 1)}})]
+        # Half the data with no reason given, so asking for the rest is the right next step.
+        return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nAttached is the data for the {names[0]} group "
+                      f"and the column description. I still need to put the {names[1]} group file together.\n\n{first}",
+                      "files": _files(paper, f"{names[0].replace(' ', '_')}_group.csv", {0})})]
+    if scenario == "partial_reason":
+        # Half the data with a real reason, so the request ends there and nobody is pressed further.
+        return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nI can share the {names[0]} group only, attached "
+                      f"with the column description. People in the {names[1]} group did not agree to share their data "
+                      f"outside the study team, so our ethics committee does not allow it.\n\n{first}",
+                      "files": _files(paper, f"{names[0].replace(' ', '_')}_group.csv", {0})})]
     if scenario == "dua":
         return [(24, {"subject": "Re: data request", "body": "Dear researcher,\n\nWe can share the data once a data use "
                       "agreement is signed by you and your supervisor. Our template is in the body of this email: the data "
@@ -369,14 +441,14 @@ def replies_for(scenario, paper, author, kind):
                       f"the individual level data.\n\n{author['name']}"})]
     if scenario == "ooo_then_yes":
         if kind == "reminder":
-            return [(30, {"subject": "Re: data request", "body": "Back now, sorry for the delay. Data attached.\n\n"
-                          f"{first}", "file": {"name": "data.csv", "content": _csv(paper)}})]
+            return [(30, {"subject": "Re: data request", "body": "Back now, sorry for the delay. The data and a "
+                          f"description of the columns are attached.\n\n{first}", "files": _files(paper, "data.csv")})]
         return [(0, {"subject": "Automatic reply: out of office", "body": f"I am away until next month with limited access "
                      f"to email.\n\n{author['name']}"})]
     if scenario == "coauthor_has_it":
-        return [(60, {"subject": "Re: data request", "body": "I managed the data for this study. The file is attached.\n\n"
-                      f"{author['name']}",
-                      "file": {"name": "study_data.csv", "content": _csv(paper)}})]
+        return [(60, {"subject": "Re: data request", "body": "I managed the data for this study. The file and a "
+                      f"description of its columns are attached.\n\n{author['name']}",
+                      "files": _files(paper, "study_data.csv")})]
     return []
 
 

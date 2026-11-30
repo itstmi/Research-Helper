@@ -76,7 +76,12 @@ def test_reply_wakes_a_case_whatever_it_waited_for(tmp_path):
     db.update_case(case, state="waiting_researcher", next_wake_at=None)
 
     class OneReply:
+        delivered = False
+
         def fetch_new(self):
+            if self.delivered:
+                return []
+            self.delivered = True
             return [{"case_id": case, "message_id": 1}]
 
     engine = Engine.__new__(Engine)
@@ -120,3 +125,66 @@ def test_papers_found_in_a_round_are_read_in_the_same_round(tmp_path):
 
     asyncio.run(go())
     assert len(woken) == 1
+
+
+def test_a_bounce_that_arrives_while_the_agents_work_is_read_in_the_same_tick(tmp_path):
+    db = Database(tmp_path / "b.db")
+    researcher = db.add_researcher("b@uni.edu.pk", "B")
+    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.1/b")
+    db.update_case(case, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+
+    class BounceLater:
+        calls = 0
+
+        def fetch_new(self):
+            # Nothing at the start of the round; the bounce lands while the orchestrator sends the email.
+            self.calls += 1
+            return [{"case_id": case, "message_id": 9}] if self.calls == 2 else []
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.case_locks = db, BounceLater(), {}
+    reasons = []
+
+    async def fake_wake(case_id, reason):
+        reasons.append(reason)
+        db.update_case(case_id, state="waiting_reply", next_wake_at="2999-01-01T00:00:00+00:00")
+
+    engine.wake = fake_wake
+
+    async def go():
+        Engine.slots = asyncio.Semaphore(4)
+        await engine.tick()
+
+    asyncio.run(go())
+    assert reasons == ["a new paper to read", "a reply arrived"]
+
+
+def test_runs_keep_a_trace_with_input_steps_and_time(tmp_path):
+    from research_helper import trace
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("t@uni.edu.pk", "T")
+    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.1/t")
+
+    class Sessions:
+        async def create_session(self, **kwargs):
+            return type("S", (), {"id": "x"})()
+
+    class Runner:
+        session_service = Sessions()
+
+        async def run_async(self, **kwargs):
+            trace.step("orchestrator", "thinking", None, "The paper offers data on request.")
+            trace.step("orchestrator", "tool_call", "read_case", {"case_id": case})
+            if False:
+                yield None
+
+    engine = Engine.__new__(Engine)
+    engine.db = db
+    asyncio.run(engine._run(Runner(), "case-1", "Case id 1", "orchestrator", "a new paper to read",
+                            review_id=review, case_id=case))
+    runs = db.list_runs(review, researcher)
+    assert len(runs) == 1 and runs[0]["input"] == "Case id 1" and runs[0]["seconds"] is not None
+    assert [s["kind"] for s in runs[0]["steps"]] == ["thinking", "tool_call"]
+    assert trace.CURRENT.get() is None

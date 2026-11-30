@@ -23,6 +23,11 @@ def prisma_report(db, review_id, researcher_id):
         contacts = db.list_contacts(case["id"])
 
         links = db.list_data_links(case["id"])
+        events = db.list_events(case_id=case["id"])
+        checks = [e["detail"] for e in events if e["action"] == "data_checked"]
+        replies = [e["detail"] for e in events if e["action"] == "reply_labelled"]
+        verdict = case.get("data_check") or (checks[-1].get("verdict") if checks else None)
+        note = ""
         if not sent:
             totals["not_asked"] += 1
             if case["data_route"] == "found":
@@ -41,15 +46,18 @@ def prisma_report(db, review_id, researcher_id):
                 totals["no_response"] += 1
             else:
                 totals["replied"] += 1
-                if "partial_data" in labels:
+                if files and (verdict == "partial" or (verdict is None and "partial_data" in labels)):
                     outcome = "partial data received"
                     totals["partial"] += 1
+                    note = (checks[-1].get("missing") or checks[-1].get("gaps") or "") if checks else ""
                 elif files:
-                    outcome = "data received"
+                    outcome = {"complete": "data received, checked against the paper",
+                               "unclear": "data received, the review team must check it"}.get(verdict, "data received")
                     totals["data_received"] += 1
                 elif "refused" in labels:
                     outcome = "refused"
                     totals["refused"] += 1
+                    note = next((r.get("summary", "") for r in reversed(replies) if r.get("label") == "refused"), "")
                 elif case["state"] == "waiting_researcher":
                     outcome = "waiting for researcher (agreement or protocol requested)"
                     totals["needs_researcher"] += 1
@@ -69,6 +77,7 @@ def prisma_report(db, review_id, researcher_id):
             "data_route": case["data_route"],
             "fulltext_url": case["fulltext_url"],
             "outcome": outcome,
+            "note": note,
         })
 
     text = (
@@ -77,7 +86,9 @@ def prisma_report(db, review_id, researcher_id):
         f"stated data were available on request, we contacted the study investigators by email to request "
         f"anonymised individual participant data. "
         f"Requests were sent for {totals['requested']} studies, with one reminder after 14 days, followed by a "
-        f"co-author and, where the journal had a data sharing policy, the editorial office. "
+        f"co-author and, where the journal had a data sharing policy, the editorial office. When an address no "
+        f"longer worked, a newer address of the same author or another listed author was used. When only part of "
+        f"the data arrived, the missing part was requested once more unless the investigators gave a reason. "
         f"Investigators replied for {totals['replied']} studies. Complete data were received for "
         f"{totals['data_received']} studies and partial data for {totals['partial']}. "
         f"{totals['refused']} requests were declined, {totals['needs_researcher']} required a data use agreement "

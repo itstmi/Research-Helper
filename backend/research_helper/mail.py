@@ -1,5 +1,6 @@
 import json
 import logging
+import mimetypes
 from datetime import timedelta
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -23,8 +24,9 @@ class SandboxMail:
     def connected_for(self, researcher_id):
         return True
 
-    def send(self, case_id, to, subject, body, kind="request", message_id=None):
-        """Send now. Pass message_id to send a message that was waiting for approval."""
+    def send(self, case_id, to, subject, body, kind="request", message_id=None, attachment=None):
+        """Send now. Pass message_id to send a message that was waiting for approval.
+        attachment is (filename, bytes), only for the researcher's own replies."""
         if not to.lower().endswith(SANDBOX_DOMAIN):
             raise ValueError("Sandbox mode only sends to example.org addresses")
         if message_id:
@@ -56,11 +58,14 @@ class SandboxMail:
             reply = item["reply"]
             body = f"From: {reply['from']}\nSubject: {reply['subject']}\n\n{reply['body']}"
             message_id = self.db.add_message(item["case_id"], "in", body, status="received", subject=reply["subject"])
-            if reply.get("file"):
-                store_file(self.db, self.files_dir, item["case_id"], reply["file"]["name"],
-                           reply["file"]["content"], message_id=message_id)
+            for file in reply.get("files") or ([reply["file"]] if reply.get("file") else []):
+                store_file(self.db, self.files_dir, item["case_id"], file["name"], file["content"], message_id=message_id)
             delivered.append({"case_id": item["case_id"], "message_id": message_id})
         return delivered
+
+    def notify(self, researcher, case_id, subject, body):
+        """The sandbox never emails anyone; the note is only logged, as live would email it."""
+        self.db.log_event("mailbox", "researcher_notified", {"subject": subject, "sent": False}, case_id=case_id)
 
 
 class LiveMail:
@@ -91,7 +96,7 @@ class LiveMail:
             self.db.log_event("mailbox", "gmail_disconnected", {"reason": "Google no longer accepts the connection"})
             raise
 
-    def send(self, case_id, to, subject, body, kind="request", message_id=None):
+    def send(self, case_id, to, subject, body, kind="request", message_id=None, attachment=None):
         researcher = self.db.get_researcher_for_case(case_id)
         account = self._account(researcher["id"])
         access = self._access(account)
@@ -107,6 +112,11 @@ class LiveMail:
                 email["In-Reply-To"] = thread["last_header_id"]
                 email["References"] = thread["last_header_id"]
             email.set_content(body)
+            if attachment:
+                # Only the researcher's own reply carries a file: their signed agreement or protocol.
+                name, content = attachment
+                kind_, _, sub = (mimetypes.guess_type(name)[0] or "application/octet-stream").partition("/")
+                email.add_attachment(content, maintype=kind_, subtype=sub, filename=name)
             raw = email.as_bytes()
         except ValueError as error:
             raise RuntimeError(f"The email could not be built: {error}") from error
@@ -126,6 +136,22 @@ class LiveMail:
         header_id = self.gmail.message_header(access, sent["id"], "Message-ID") or (thread or {}).get("last_header_id")
         self.db.save_gmail_thread(case_id, researcher["id"], to, sent["threadId"], header_id, seen)
         return message_id
+
+    def notify(self, researcher, case_id, subject, body):
+        """A short note to the researcher's own mailbox when a paper needs them or data arrived.
+        It goes from their Gmail to the same address, so nobody else sees it. A failure never stops the agents."""
+        try:
+            account = self._account(researcher["id"])
+            email = EmailMessage()
+            email["From"] = formataddr(("Research Helper", account["email"]))
+            email["To"] = account["email"]
+            email["Subject"] = subject
+            email.set_content(body)
+            self.gmail.send(self._access(account), email.as_bytes())
+            self.db.log_event("mailbox", "researcher_notified", {"subject": subject, "sent": True}, case_id=case_id)
+        except Exception as error:
+            self.db.log_event("mailbox", "notify_failed", {"subject": subject, "reason": type(error).__name__},
+                              case_id=case_id)
 
     def fetch_new(self):
         """Read new messages in the agents' own threads. Returns the new incoming message ids."""

@@ -6,13 +6,17 @@ import json
 import re
 from datetime import timedelta
 
-from research_helper import fetch, sandbox_data
+from research_helper import config, fetch, sandbox_data
 from research_helper.files import describe_table, verify_checksum
 from research_helper.sources import data_links_in, email_in_source, find_upon_request, html_text
 
 STEPS = ["request", "reminder", "coauthor", "editor", "closed"]
 REMINDER_AFTER_HOURS = 14 * 24
 DAILY_EMAIL_LIMIT = 40
+# How many paper searches one review may run. The sandbox has 45 papers, so a few searches find them all.
+SEARCH_LIMIT = 8
+SANDBOX_SEARCH_LIMIT = 4
+DATA_VERDICTS = {"complete", "partial", "unclear"}
 REPLY_LABELS = {
     "data_sent", "partial_data", "refused", "bounce", "dua_required", "protocol_required",
     "out_of_office", "ask_other_author", "editor_reply", "other",
@@ -64,12 +68,29 @@ EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
 def email_snippets(text, width=120):
-    """Each email in a text with the words around it, so a long text with no line breaks stays readable."""
+    """Each email in a text with the words around it, so a long text with no line breaks stays readable.
+    The cut is moved to the nearest space, so no word is broken in half."""
     snippets = []
-    for match in EMAIL_RE.finditer(text or ""):
+    text = text or ""
+    for match in EMAIL_RE.finditer(text):
         start, end = max(0, match.start() - width), min(len(text), match.end() + 40)
+        if start > 0:
+            space = text.find(" ", start, match.start())
+            start = space + 1 if space != -1 else start
+        if end < len(text):
+            space = text.rfind(" ", match.end(), end)
+            end = space if space != -1 else end
         snippets.append(" ".join(text[start:end].split()))
     return snippets
+
+
+POLICY_RE = re.compile(r"[^.\n]*\bdata\b[^.\n]*\b(request|availab|shar|deposit|policy)[^.\n]*\.?", re.IGNORECASE)
+
+
+def policy_sentences(text):
+    """Sentences about sharing data, kept from a journal page so a data policy can be checked later."""
+    found = (" ".join(m.group(0).split()) for m in POLICY_RE.finditer(text or ""))
+    return [line for line in found if len(line) >= 30][:20]
 
 
 def _sources(paper):
@@ -106,14 +127,18 @@ def _build_tools(ctx):
         if not case:
             return {"error": "No such case"}
         researcher = db.get_researcher_for_case(case_id)
+        contacts = db.list_contacts(case_id)
+        emails = {c["id"]: c["email"] for c in contacts}
         return {
             "case": case,
             "researcher": {k: researcher[k] for k in ("name", "orcid", "institution", "supervisor",
                                                        "review_title", "prospero_id")},
-            "contacts": db.list_contacts(case_id),
+            # status bounced or refused: the code will not send to that address again.
+            "contacts": contacts,
+            "journal_policy": db.get_setting(f"case_{case_id}_policy"),
             "messages": [
                 {k: m[k] for k in ("id", "direction", "kind", "subject", "label", "status", "created_at")}
-                | {"body": m["body"][:1500]}
+                | {"to": emails.get(m["contact_id"]) if m["direction"] == "out" else None, "body": m["body"][:1500]}
                 for m in db.list_messages(case_id)
             ],
             "files": [{k: f[k] for k in ("id", "filename", "size", "sha256", "created_at")} for f in db.list_files(case_id)],
@@ -142,15 +167,13 @@ def _build_tools(ctx):
 
     # Orchestrator
 
-    def record_decision(case_id: int, decision: str, reason: str) -> dict:
-        """Write the orchestrator's decision and its reason to the case log."""
-        log(case_id, "orchestrator", "decision", {"decision": decision, "reason": reason})
-        return {"ok": True}
-
-    def set_next_step(case_id: int, step: str, state: str, wake_in_hours: float, reason: str) -> dict:
-        """Move the case to a step (request, reminder, coauthor, editor, closed), set its state
-        (working, waiting_reply, waiting_researcher, data_received, closed) and when to wake up again."""
+    def set_next_step(case_id: int, step: str, state: str, wake_in_hours: float, decision: str, reason: str) -> dict:
+        """Record what you decided and why, and move the case: step (request, reminder, coauthor, editor, closed),
+        state (working, waiting_reply, waiting_researcher, data_received, closed) and hours until you look again.
+        decision is one short plain sentence for the researcher; reason says why."""
         case = db.get_case(case_id)
+        if not case:
+            return {"error": "No such case"}
         if step not in STEPS:
             return {"error": f"step must be one of {STEPS}"}
         if state not in CASE_STATES:
@@ -161,8 +184,10 @@ def _build_tools(ctx):
             sent = [m for m in db.list_messages(case_id) if m["direction"] == "out" and m["status"] == "sent"]
             if not sent:
                 return {"error": "No request has been sent yet"}
+        if state == "data_received" and not db.list_files(case_id):
+            return {"error": "No file has arrived for this case, so it cannot be data_received"}
         wake = None
-        if step != "closed" and state not in ("closed", "data_received"):
+        if step != "closed" and state not in ("closed", "data_received", "waiting_researcher"):
             wake = (db.now() + timedelta(hours=max(wake_in_hours, 0))).isoformat(timespec="seconds")
         fields = {"step": step, "state": state, "next_wake_at": wake}
         held = any(m["status"] == "awaiting_approval" for m in db.list_messages(case_id))
@@ -179,9 +204,11 @@ def _build_tools(ctx):
                 fields["data_route"] = "none"
         db.update_case(case_id, **fields)
         if held and state != "closed":
-            reason = f"{reason} (The email waits for the researcher's approval. The wait starts when it is sent.)"
-        log(case_id, "orchestrator", "next_step", {"step": step, "state": fields["state"],
-                                                   "wake_at": fields["next_wake_at"], "reason": reason})
+            reason = f"{reason} The email waits for the researcher's approval and the wait starts when it is sent."
+        log(case_id, "orchestrator", "decision", {"decision": decision, "reason": reason, "step": step,
+                                                  "state": fields["state"], "wake_at": fields["next_wake_at"]})
+        if fields["state"] in ("waiting_researcher", "data_received") and case["state"] != fields["state"]:
+            _notify(case_id, fields["state"], decision, reason)
         result = {"ok": True, "step": step, "state": fields["state"], "wake_at": fields["next_wake_at"]}
         if held and state != "closed":
             result["note"] = "The email waits for the researcher's approval. Approving sends it and sets the wait, so do nothing more now."
@@ -219,12 +246,25 @@ def _build_tools(ctx):
         log(case_id, "orchestrator", "data_route", {"route": route, "reason": reason, "links": link_urls})
         return {"ok": True, "route": route, "links_saved": len(link_urls)}
 
+    def _notify(case_id, state, decision, reason):
+        """Tell the researcher by email when a paper needs them or data arrived. Live only sends; the sandbox logs."""
+        researcher = db.get_researcher_for_case(case_id)
+        title = db.get_case(case_id)["title"] or db.get_case(case_id)["doi"]
+        subject = (f"Research Helper: a paper needs you ({title[:60]})" if state == "waiting_researcher"
+                   else f"Research Helper: data arrived ({title[:60]})")
+        body = (f"{decision}\n\n{reason}\n\nPaper: {title}\nOpen it: {config.SITE_URL}/#/papers/{case_id}\n\n"
+                "This note comes from your own mailbox. Research Helper sends it only to you.")
+        notify = getattr(ctx.mail, "notify", None)
+        if notify:
+            notify(researcher, case_id, subject, body)
+
     # Contact-finder
 
     # Only what our own searches returned may be read, and an address is only saved when it is written in
     # the paper or in a text read here. Both lists live in the database, so a restart keeps them.
     def _remember(case_id, name, url, text):
-        db.add_case_source(case_id, name, url, "\n".join(email_snippets(text)))
+        kept = email_snippets(text) + policy_sentences(text)
+        db.add_case_source(case_id, name, url, "\n".join(kept))
 
     def _allow(case_id, values):
         key = f"case_{case_id}_allowed"
@@ -293,8 +333,9 @@ def _build_tools(ctx):
         text = html_text(data) if "html" in content_type or data.lstrip()[:1] == b"<" else data.decode("utf-8", "replace")
         _remember(case_id, f"Web page {final_url}", final_url, text)
         snippets = email_snippets(text)[:30]
+        policy = policy_sentences(text)
         log(case_id, "contact_finder", "read_web_page", {"url": final_url, "emails_seen": len(snippets)})
-        return {"url": final_url, "lines_with_emails": snippets, "text_start": text[:1500]}
+        return {"url": final_url, "lines_with_emails": snippets, "data_policy_lines": policy, "text_start": text[:1500]}
 
     def record_contact(case_id: int, email: str, role: str, name: str, source: str) -> dict:
         """Save a contact. role: corresponding, coauthor or editor. source: 'paper' (the paper and every other text
@@ -304,9 +345,14 @@ def _build_tools(ctx):
         paper = _paper(ctx, case) if case else None
         if not paper:
             return {"error": "Paper not found. Check the DOI."}
-        if source == "journal":
-            editor = sandbox_data.EDITORS.get(paper["journal"]) if ctx.sandbox else None
+        if source == "journal" and ctx.sandbox:
+            editor = sandbox_data.EDITORS.get(paper["journal"])
             source_text, source_url = (editor or ""), f"journal://{paper['journal']}"
+        elif source == "journal":
+            # Live: the editorial address must be written on a journal page read with read_web_page.
+            match = next((src for src in db.list_case_sources(case_id)
+                          if src["name"].startswith("Web page") and email_in_source(email, src["text"])), None)
+            source_text, source_url = (match["text"], match["url"]) if match else ("", "")
         else:
             # The address must be written in one of the texts we fetched; the matching one is kept as evidence.
             texts = _sources(paper) + db.list_case_sources(case_id)
@@ -326,15 +372,37 @@ def _build_tools(ctx):
         return {"ok": True, "contact_id": contact_id}
 
     def journal_details(case_id: int) -> dict:
-        """The journal's editorial office address and data sharing policy, if known."""
+        """The journal's editorial office address and data sharing policy. In the sandbox both come from the
+        journal list. Live, this tells you how to find them on the journal's own website."""
         case = db.get_case(case_id)
         paper = _paper(ctx, case) if case else None
         if not paper:
             return {"error": "Paper not found. Check the DOI."}
         if ctx.sandbox:
+            policy = sandbox_data.DATA_POLICIES.get(paper["journal"])
+            if policy:
+                db.set_setting(f"case_{case_id}_policy", json.dumps({"text": policy, "url": f"journal://{paper['journal']}"}))
             return {"journal": paper["journal"], "editor_email": sandbox_data.EDITORS.get(paper["journal"]),
-                    "data_policy": sandbox_data.DATA_POLICIES.get(paper["journal"])}
-        return {"journal": paper.get("journal"), "editor_email": None, "data_policy": None}
+                    "data_policy": policy}
+        saved = db.get_setting(f"case_{case_id}_policy")
+        return {"journal": paper.get("journal"), "editor_email": None,
+                "data_policy": json.loads(saved)["text"] if saved else None,
+                "how": (f"1. web_search for '{paper.get('journal')} data availability policy' and read the journal's own "
+                        f"page with read_web_page; if a data_policy_lines sentence says authors must share data, call "
+                        f"record_journal_policy with that page and sentence. 2. web_search for '{paper.get('journal')} "
+                        f"editorial office email' and read the journal's contact page; save the address with "
+                        f"record_contact, role editor, source journal. Use only the journal's or publisher's own pages.")}
+
+    def record_journal_policy(case_id: int, url: str, sentence: str) -> dict:
+        """Save the journal's data sharing policy: a sentence from a journal page you read with read_web_page.
+        The journal editor can only be written to when this is saved."""
+        sentence = " ".join(sentence.split())
+        page = next((src for src in db.list_case_sources(case_id) if src["url"] == url), None)
+        if not page or sentence.lower() not in page["text"].lower() or len(sentence) < 20:
+            return {"error": "Use a sentence exactly as data_policy_lines showed it, from a page read for this case"}
+        db.set_setting(f"case_{case_id}_policy", json.dumps({"text": sentence, "url": url}))
+        log(case_id, "contact_finder", "policy_saved", {"url": url, "policy": sentence})
+        return {"ok": True}
 
     # Correspondence
 
@@ -360,6 +428,7 @@ def _build_tools(ctx):
 
         try:
             message_id = ctx.mail.send(case_id, contact_email, subject, body, kind=kind)
+            db.set_message_contact(message_id, contact["id"])
         except RuntimeError as error:
             message_id = db.add_message(case_id, "out", body, status="awaiting_approval", subject=subject,
                                         contact_id=contact["id"], kind=kind)
@@ -380,15 +449,38 @@ def _build_tools(ctx):
             return {"error": f"label must be one of {sorted(REPLY_LABELS)}"}
         needs_human = confidence < 0.7 or label in {"dua_required", "protocol_required"}
         db.update_message(message_id, label=label, status="labelled")
+        result = {"ok": True, "sent_to_researcher": needs_human}
+        # A dead or refusing address is closed in code, so no later email can reach it.
+        if label in ("bounce", "refused"):
+            contact = _contact_for_reply(case_id, message)
+            if contact:
+                db.set_contact_status(contact["id"], "bounced" if label == "bounce" else "refused")
+                result["contact_closed"] = contact["email"]
+                result["note"] = ("This address will not be written to again. Ask the contact finder for a newer "
+                                  "address of the same author or another listed author."
+                                  if label == "bounce" else "Nobody on this paper will be written to again.")
         log(case_id, "correspondence", "reply_labelled",
             {"message_id": message_id, "label": label, "confidence": confidence, "summary": summary,
-             "sent_to_researcher": needs_human})
-        return {"ok": True, "sent_to_researcher": needs_human}
+             "sent_to_researcher": needs_human, "contact_closed": result.get("contact_closed")})
+        return result
+
+    def _contact_for_reply(case_id, message):
+        """Who a reply is about: the sender when it is a saved contact, otherwise the last address we wrote to.
+        A delivery failure is always about the last address we wrote to."""
+        contacts = db.list_contacts(case_id)
+        sender = (re.search(r"^From:\s*(\S+)", message["body"], re.MULTILINE) or [None, ""])[1].strip("<>").lower()
+        named = next((c for c in contacts if c["email"] == sender), None)
+        if named:
+            return named
+        sent = [m for m in db.list_messages(case_id)
+                if m["direction"] == "out" and m["status"] == "sent" and m["id"] < message["id"] and m["contact_id"]]
+        return next((c for c in contacts if sent and c["id"] == sent[-1]["contact_id"]), None)
 
     # Data-checker
 
     def inspect_file(case_id: int, file_id: int) -> dict:
-        """Read-only look at a received file: checksum check, columns, row count, empty cells."""
+        """Read-only look at a received file: checksum check, columns, row count, values per column and empty
+        cells. A text file, such as a description of the columns, comes back as text."""
         record = db.get_file(file_id)
         if not record or record["case_id"] != case_id:
             return {"error": "No such file for this case"}
@@ -399,9 +491,19 @@ def _build_tools(ctx):
             summary = {"error": f"Could not read as a table: {error}"}
         return {"filename": record["filename"], "checksum_ok": intact, "sha256": record["sha256"]} | summary
 
-    def report_data_check(case_id: int, file_id: int, complete: bool, gaps: str) -> dict:
-        """Record what the received data covers compared with the paper. Data itself is never changed."""
-        log(case_id, "data_checker", "data_checked", {"file_id": file_id, "complete": complete, "gaps": gaps})
+    def report_data_check(case_id: int, verdict: str, missing: str, summary: str) -> dict:
+        """Record what all the files received so far cover compared with the paper. verdict: complete (the unit,
+        rows and groups the paper reports are all there), partial (some of it is missing; say exactly what in
+        missing), unclear (the files cannot be matched to the paper; say why). summary: one or two plain sentences
+        for the researcher. Data itself is never changed."""
+        if verdict not in DATA_VERDICTS:
+            return {"error": f"verdict must be one of {sorted(DATA_VERDICTS)}"}
+        files = db.list_files(case_id)
+        if not files:
+            return {"error": "No file has arrived for this case"}
+        db.update_case(case_id, data_check=verdict)
+        log(case_id, "data_checker", "data_checked", {"verdict": verdict, "missing": missing, "summary": summary,
+                                                      "files": [f["filename"] for f in files]})
         return {"ok": True}
 
     # Paper finder (topic reviews only)
@@ -426,10 +528,18 @@ def _build_tools(ctx):
         if not review or review["input_kind"] != "topic":
             return {"error": "Not a topic review"}
         page = max(int(page), 1)
+        done = int(db.get_setting(f"search_count_{review_id}", "0"))
+        limit = SANDBOX_SEARCH_LIMIT if ctx.sandbox else SEARCH_LIMIT
+        if done >= limit:
+            return {"error": f"You have run {done} searches, the most allowed. Add the papers that fit from what you "
+                             "found, then call finish_search."}
+        db.set_setting(f"search_count_{review_id}", done + 1)
         if ctx.sandbox:
             matched, note = sandbox_data.search(query)
             works = [{"doi": p["doi"], "title": p["title"], "year": p["year"], "journal": p["journal"],
                       "is_oa": True, "abstract": f"{p['methods']} {p['statement']}"} for p in matched] if page == 1 else []
+            note = note or ("The sandbox test lab has 45 made-up papers in total. These are all that match; another "
+                            "query will not find more.")
             result = {"count": len(works), "works": works, "source_url": "sandbox://search", "note": note}
         else:
             openalex = getattr(ctx.sources, "openalex", None)
@@ -481,9 +591,9 @@ def _build_tools(ctx):
 
     return {
         "paper_finder": [read_review, search_papers, add_paper, finish_search],
-        "orchestrator": [read_case, read_paper, set_data_route, record_decision, set_next_step],
-        "contact_finder": [read_case, read_paper, record_contact, journal_details, find_author_papers,
-                           read_other_paper, web_search, read_web_page],
+        "orchestrator": [read_case, read_paper, set_data_route, set_next_step],
+        "contact_finder": [read_case, read_paper, record_contact, journal_details, record_journal_policy,
+                           find_author_papers, read_other_paper, web_search, read_web_page],
         "correspondence": [read_case, read_paper, send_email, label_reply],
         "data_checker": [read_case, read_paper, inspect_file, report_data_check],
     }
@@ -511,21 +621,48 @@ def check_email(db, case_id, researcher, contact, kind, body):
         if phrase in body.lower():
             problems.append(f"Rewrite in plain words, without: {phrase}")
 
-    sent = [m for m in db.list_messages(case_id) if m["direction"] == "out"]
-    if kind == "request" and any(m["kind"] == "request" for m in sent):
+    messages = db.list_messages(case_id)
+    contacts = {c["id"]: c for c in db.list_contacts(case_id)}
+    # An author who said no, or an address that bounced, is closed in code.
+    if any(m["direction"] == "in" and m["label"] == "refused" for m in messages) or \
+            any(c["status"] == "refused" for c in contacts.values()):
+        problems.append("An author said no. Nobody on this paper is written to again")
+    status = (contact or {}).get("status", "active")
+    if status == "bounced":
+        problems.append("This address bounced. Ask the contact finder for a newer address or another author")
+
+    sent = [m for m in messages if m["direction"] == "out"]
+    # Emails that reached someone: an email to an address that later bounced does not count.
+    live = [m for m in sent if contacts.get(m["contact_id"], {}).get("status") != "bounced"]
+    to_this = [m for m in live if contact and m["contact_id"] == contact.get("id")]
+    if kind == "request" and live and any(m["kind"] == "request" for m in live):
         problems.append("A request was already sent for this case")
     if kind == "reminder":
-        if any(m["kind"] == "reminder" for m in sent):
+        if any(m["kind"] == "reminder" for m in live):
             problems.append("Only one reminder is allowed")
-        requests = [m for m in sent if m["kind"] == "request" and m["status"] == "sent"]
+        requests = [m for m in to_this if m["kind"] in ("request", "coauthor") and m["status"] == "sent"]
         if not requests:
-            problems.append("No request has been sent yet")
+            problems.append("No request has been sent to this address yet")
         elif db.now().isoformat() < (_parse(requests[0]["created_at"]) + timedelta(hours=REMINDER_AFTER_HOURS)).isoformat():
             problems.append("A reminder can only go 14 days after the request")
-    if kind == "editor" and any(m["kind"] == "editor" for m in sent):
-        problems.append("The editor is contacted only once")
-    if kind == "editor" and contact and contact["role"] != "editor":
-        problems.append("Editor emails go only to the journal's editorial address")
+    if kind == "coauthor":
+        if not any(m["kind"] == "request" for m in sent):
+            problems.append("A co-author is written to only after the request to the first author")
+        if to_this:
+            problems.append("This co-author was already written to")
+    if kind == "editor":
+        if any(m["kind"] == "editor" for m in sent):
+            problems.append("The editor is contacted only once")
+        if contact and contact.get("role") != "editor":
+            problems.append("Editor emails go only to the journal's editorial address")
+        if not db.get_setting(f"case_{case_id}_policy"):
+            problems.append("The journal's data policy has not been found, so the editor is not written to")
+    if kind == "reply":
+        last_out = max((m["id"] for m in sent), default=0)
+        answers = [m for m in messages if m["direction"] == "in" and m["id"] > last_out
+                   and m["label"] not in ("bounce", "out_of_office")]
+        if not answers:
+            problems.append("A reply answers a message from the author; there is none waiting for an answer")
 
     if researcher and sent_in_last_day(db, researcher["id"]) >= DAILY_EMAIL_LIMIT:
         problems.append("Daily email limit reached")

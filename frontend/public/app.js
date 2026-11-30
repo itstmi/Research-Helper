@@ -1,8 +1,8 @@
 import { api, el, fileUrl, when } from "/shared/api.js";
 import { TURNSTILE_SITEKEY } from "/shared/config.js";
-import { describe, RECENT_ACTIONS } from "/shared/events.js";
+import { describe, LABELS, RECENT_ACTIONS } from "/shared/events.js";
 import { getMode, setMode } from "/shared/mode.js";
-import { guideBody, guideCard, GUIDES, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
+import { guideBody, guideCard, GUIDES, SAFEGUARDS, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
 
 const view = document.getElementById("view");
 const nav = document.getElementById("nav");
@@ -16,6 +16,7 @@ const STATES = {
   waiting_reply: { text: "waiting for reply", tone: "" },
   waiting_researcher: { text: "needs you", tone: "lamp" },
   data_received: { text: "data received", tone: "ok" },
+  partial: { text: "partial data", tone: "warn" },
   closed: { text: "closed", tone: "warn" },
   reading: { text: "being read", tone: "" },
   found: { text: "data found", tone: "ok" },
@@ -35,9 +36,14 @@ function group(c) {
 // Only web addresses become links, never script or data URLs.
 const safeHref = (url) => (/^https?:\/\//i.test(url || "") ? url : null);
 // For the coloured bar: request papers keep their request state, the others their group.
+// Data that came in with a part missing has its own colour, so it is never counted as complete.
 function lane(c) {
+  if (c.data_route === "request" && c.state === "data_received" && c.data_check === "partial") return "partial";
   return c.data_route === "request" ? c.state : group(c);
 }
+// Paper titles by case id, so steps name the paper instead of a number.
+const titlesOf = (cases) => Object.fromEntries(cases.map((c) => [c.id, c.title || c.doi]));
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 const sandbox = () => getMode() === "sandbox";
 const firstName = () => state.me.name.split(" ")[0];
@@ -388,7 +394,7 @@ function headTools(review) {
 // Dashboard
 
 function progressStrip(cases) {
-  const order = ["found", "data_received", "waiting_researcher", "waiting_reply", "working", "new", "reading", "closed", "none"];
+  const order = ["found", "data_received", "partial", "waiting_researcher", "waiting_reply", "working", "new", "reading", "closed", "none"];
   const sorted = [...cases].sort((a, b) => order.indexOf(lane(a)) - order.indexOf(lane(b)));
   const counts = order.map((s) => [s, cases.filter((c) => lane(c) === s).length]).filter(([, n]) => n);
   return el("section", { class: "strip-wrap", "aria-label": "Where every paper stands" },
@@ -404,8 +410,8 @@ function card(n, what, go, href, lit = false) {
     el("span", { class: "n" }, n), el("span", { class: "what" }, what), go ? el("span", { class: "go" }, go) : null);
 }
 
-function feedLine(e) {
-  const d = describe(e);
+function feedLine(e, titles) {
+  const d = describe(e, titles);
   return el("div", { class: "line" }, el("span", { class: "icon", "aria-hidden": "true" }, d.icon),
     el("div", {}, el("span", { class: "who" }, d.who), d.text, d.why ? el("span", { class: "why" }, d.why) : null));
 }
@@ -416,7 +422,7 @@ function sandboxClock(feed, onMoved) {
   const canMove = !feed.busy && (next.kind === "later" || next.kind === "due");
   const status = el("span", { class: feed.busy ? "busy" : "" }, feed.busy
     ? "Agents are working on the last step…"
-    : next.kind === "later" ? `Next: ${next.what}, ${when(next.at, true)}`
+    : next.kind === "later" ? `Next, on ${when(next.at, true)}: ${next.what}`
     : next.kind === "due" ? `Now: ${next.what}` : next.what);
   const button = el("button", {
     type: "button", disabled: !canMove,
@@ -439,8 +445,10 @@ async function dashboardData(review) {
         api(`/api/reviews/${review.id}/cases`),
         api(`/api/reviews/${review.id}/pending`),
         api(`/api/reviews/${review.id}/events`),
+        // Only the run headings are needed here, so ask for steps past any id there can be.
+        api(`/api/reviews/${review.id}/runs?after_step=999999999`),
       ])
-    : [[], { emails: [] }, { events: [], busy: false, clock: null }];
+    : [[], { emails: [] }, { events: [], busy: false, clock: null }, { runs: [] }];
 }
 
 // The page is drawn once. While the agents work only the numbers, lists and clock are
@@ -464,7 +472,7 @@ async function dashboardPage() {
     el("div", { class: "split" },
       el("section", {}, el("h2", {}, "Recent"), slots.recent),
       el("section", { class: "dash-side" }, guideCard("dashboard"), el("h2", {}, "Agents at work"), slots.feed,
-        el("a", { class: "more", href: agentLink, target: "_blank", rel: "noopener" }, "Open the live agent view"))),
+        el("a", { class: "more", href: agentLink, target: "_blank", rel: "noopener" }, "See every step in the live agent view"))),
   );
 
   const refresh = async () => {
@@ -479,11 +487,12 @@ async function dashboardPage() {
   state.poll = setTimeout(refresh, data[2].busy ? 4000 : 10000);
 }
 
-function fillDashboard(slots, review, [cases, pending, feed], refresh) {
+function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
   const asked = cases.filter((c) => group(c) === "request");
   const count = (s) => asked.filter((c) => c.state === s).length;
   const ready = cases.filter((c) => group(c) === "found").length + count("data_received");
   const waiting = pending.emails.length;
+  const titles = titlesOf(cases);
   const recent = feed.events.filter((e) => RECENT_ACTIONS.has(e.action)).slice(-10).reverse();
   slots.sub.textContent = review
     ? `${review.title}, PROSPERO ${review.prospero_id}, ${cases.length} papers`
@@ -491,9 +500,9 @@ function fillDashboard(slots, review, [cases, pending, feed], refresh) {
   slots.strip.replaceChildren(cases.length ? progressStrip(cases) : "");
   slots.cards.replaceChildren(
     card(waiting, waiting === 1 ? "email waits for your approval" : "emails wait for your approval", waiting ? "Read and approve" : "Nothing to approve", "#/emails", waiting > 0),
-    card(count("waiting_reply"), "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
+    card(count("waiting_reply"), count("waiting_reply") === 1 ? "author has not replied yet" : "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
     card(ready, ready === 1 ? "dataset ready for you" : "datasets ready for you", "Public or received", "#/papers?show=ready", ready > 0),
-    card(count("waiting_researcher"), "requests need your action", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
+    card(count("waiting_researcher"), count("waiting_researcher") === 1 ? "paper needs you" : "papers need you", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
   slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh) : "");
   slots.recent.replaceChildren(recent.length
     ? el("ol", { class: "timeline" }, recent.map((e) => {
@@ -502,10 +511,21 @@ function fillDashboard(slots, review, [cases, pending, feed], refresh) {
           el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
       }))
     : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"));
-  slots.feed.replaceChildren(feed.events.length
-    ? el("div", { class: "feed" }, feed.events.slice(-4).reverse().map(feedLine))
-    : el("p", { class: "muted" }, "The agents are idle until there are papers to work on"));
+  // Recent shows what happened. This side shows the agents themselves: who worked, on what, how long and why.
+  const lastRuns = (runs?.runs || []).slice(-4).reverse();
+  slots.feed.replaceChildren(
+    el("p", { class: `agents-now${feed.busy ? " busy" : ""}`, role: "status" }, feed.busy ? "Working now" : "Resting until the next reply or date"),
+    lastRuns.length
+      ? el("ul", { class: "runs-mini" }, lastRuns.map((r) => el("li", {},
+          el("strong", {}, AGENT_NAMES[r.agent] || r.agent), " ",
+          r.case_id ? el("a", { href: `#/papers/${r.case_id}` }, shortTitle(r.paper_title || r.paper_doi)) : "searched for papers",
+          el("span", { class: "faint" }, r.seconds == null ? "still working" : `${Math.round(r.seconds)} s, ${when(r.started_at, true)}`),
+          el("span", { class: "why" }, `Why: ${r.reason}`))))
+      : el("p", { class: "muted" }, "The agents are idle until there are papers to work on"));
 }
+
+const AGENT_NAMES = { orchestrator: "Orchestrator", paper_finder: "Paper finder" };
+const shortTitle = (t) => (t && t.length > 60 ? `${t.slice(0, 59).trimEnd()}…` : t || "a paper");
 
 // Papers
 
@@ -544,7 +564,7 @@ function paperRow(c, links) {
       el("div", { class: "found" }, links && links.length ? dataLinks(links) : el("span", { class: "faint" }, "Open the paper for the links")),
       el("div", { class: "meta" }, pill("found"), fullTextLink(c))));
   }
-  const status = c.awaiting_approval ? el("span", { class: "pill lamp" }, "approve the email") : g === "request" ? pill(c.state) : pill(g);
+  const status = c.awaiting_approval ? el("span", { class: "pill lamp" }, "approve the email") : g === "request" ? pill(lane(c)) : pill(g);
   return el("li", {}, el("a", { href: `#/papers/${c.id}` },
     el("div", { class: "title" }, el("strong", {}, c.title || "Reading the paper…"), el("span", { class: "doi" }, c.doi)),
     g === "request" ? stepTracker(c.step, true) : el("span", { class: "faint" }, g === "none" ? "Counted in your report" : "Agents are reading it"),
@@ -595,7 +615,7 @@ async function papersPage(query) {
     const wakes = all.filter((c) => group(c) === "request" && !c.awaiting_approval).map((c) => c.next_wake_at).filter(Boolean).sort();
     slots.progress.replaceChildren(approvalNotice(all) || "", searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
     slots.agents.replaceChildren(feed.events.length
-      ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map(feedLine))
+      ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map((e) => feedLine(e, titlesOf(all))))
       : el("p", { class: "side-note" }, "Nothing has happened yet."));
     slots.next.replaceChildren(wakes.length ? el("p", { class: "side-big" }, when(wakes[0], true)) : el("p", { class: "side-note" }, "No paper is waiting on a date."));
 
@@ -651,7 +671,7 @@ function letter(m) {
   const label = out ? { request: "Request", reminder: "Reminder", coauthor: "To co-author", editor: "To editor", reply: "Reply" }[m.kind] || "Sent" : "Received";
   return el("article", { class: `letter ${out ? "out" : "in"}` },
     el("header", {}, el("span", { class: "kind" }, label),
-      m.label ? el("span", { class: "pill" }, m.label.replaceAll("_", " ")) : null,
+      m.label ? el("span", { class: "pill" }, LABELS[m.label] || "other reply") : null,
       m.status === "awaiting_approval" ? el("span", { class: "pill lamp" }, "waits for approval") : null,
       el("time", {}, when(m.created_at, true))),
     m.subject ? el("h3", {}, m.subject) : null,
@@ -670,7 +690,7 @@ async function paperPage(id) {
   show(
     el("p", { class: "back" }, el("a", { href: "#/papers" }, "All papers")),
     head(c.title || "Reading the paper…", null),
-    el("div", { class: "paper-meta" }, awaiting ? el("span", { class: "pill lamp" }, "approve the email") : group(c) === "request" ? pill(c.state) : pill(group(c)),
+    el("div", { class: "paper-meta" }, awaiting ? el("span", { class: "pill lamp" }, "approve the email") : group(c) === "request" ? pill(lane(c)) : pill(group(c)),
       el("a", { href: `https://doi.org/${c.doi}`, target: "_blank", rel: "noopener" }, c.doi),
       fullTextLink(c),
       c.next_wake_at && !awaiting ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null),
@@ -680,6 +700,7 @@ async function paperPage(id) {
       dataLinks(data.data_links)) : null,
     group(c) === "request" ? stepTracker(c.step) : null,
     waiting ? approvePanel(c.review_id, c.id, waiting) : null,
+    c.state === "waiting_researcher" ? needsYouPanel(data) : null,
     el("div", { class: "detail" },
       el("section", { class: "thread", "aria-label": "Correspondence" }, el("h2", {}, "Correspondence"),
         data.messages.length ? data.messages.map(letter) : el("p", { class: "muted" }, {
@@ -690,19 +711,85 @@ async function paperPage(id) {
         el("section", { class: "panel" }, el("h2", {}, "Who we contact"),
           data.contacts.length
             ? el("ul", { class: "contacts" }, data.contacts.map((p) => el("li", {},
-                el("strong", {}, p.name || p.email), el("span", { class: "pill" }, p.role), el("span", { class: "email" }, p.email),
-                el("span", { class: "evidence" }, `Found in the source: "${p.source_excerpt}"`))))
+                el("strong", {}, p.name || p.email), el("span", { class: "pill" }, ROLE_WORDS[p.role] || p.role),
+                p.status === "bounced" ? el("span", { class: "pill warn" }, "address no longer works") : null,
+                p.status === "refused" ? el("span", { class: "pill warn" }, "said no") : null,
+                el("span", { class: "email" }, p.email),
+                el("span", { class: "evidence" }, `Found in the source: "${p.source_excerpt}"`),
+                p.status !== "active" ? el("span", { class: "faint" }, "Never written to again") : null)))
             : el("p", { class: "muted" }, "No contact saved yet.")),
         el("section", { class: "panel" }, el("h2", {}, "Data files"),
+          checkNote(data.events),
           data.files.length
             ? el("ul", { class: "files" }, data.files.map((f) => el("li", {},
                 el("a", { href: fileUrl(f.id) }, f.filename),
                 el("span", { class: "faint" }, `${(f.size / 1024).toFixed(1)} KB, received ${when(f.created_at, true)}`),
                 el("code", { title: f.sha256 }, `SHA-256 ${f.sha256.slice(0, 20)}…`))))
-            : el("p", { class: "muted" }, "Nothing received yet.")),
+            : el("p", { class: "muted" }, "Nothing received yet."),
+          data.sent_files.length ? el("h3", {}, "You sent") : null,
+          data.sent_files.length ? el("ul", { class: "files" }, data.sent_files.map((f) => el("li", {},
+            el("a", { href: fileUrl(f.id) }, f.filename),
+            el("span", { class: "faint" }, `sent ${when(f.created_at, true)}`)))) : null),
         el("section", { class: "panel" }, el("h2", {}, "Decisions"),
-          el("div", { class: "feed" }, data.events.slice().reverse().map(feedLine))))),
+          el("div", { class: "feed" }, data.events.slice().reverse().map((e) => feedLine(e, { [c.id]: c.title || c.doi })))))),
   );
+}
+
+const ROLE_WORDS = { corresponding: "corresponding author", coauthor: "co-author", editor: "journal editor" };
+
+// The data checker's last verdict, in a sentence above the files.
+function checkNote(events) {
+  const last = events.filter((e) => e.action === "data_checked").at(-1);
+  if (!last) return null;
+  const d = describe(last);
+  return el("p", { class: `check-note ${last.detail.verdict || ""}` }, el("strong", {}, d.text), " ", d.why || "");
+}
+
+// A paper that needs the researcher: what the author asked, and the three things the researcher can do.
+// The agents never sign or send a form; the researcher's own message and file go from their own mailbox.
+function needsYouPanel(data) {
+  const c = data.case;
+  const asked = data.messages.filter((m) => m.direction === "in").at(-1);
+  const to = data.reply_to;
+  const result = el("p", { class: "approve-result", role: "status" });
+  const done = () => setTimeout(() => { if (location.hash === `#/papers/${c.id}`) route(); }, 1200);
+  const act = async (button, body) => {
+    button.disabled = true;
+    try { await api(`/api/cases/${c.id}/answer`, { method: "POST", body }); result.textContent = "Done."; done(); }
+    catch (error) { result.textContent = error.message; button.disabled = false; }
+  };
+  const firstName = to?.name ? to.name : "";
+  const note = el("textarea", { rows: 6, maxlength: 4000 },
+    `Dear ${firstName || "colleague"},\n\nThank you for your reply. Please find attached what you asked for.\n\n${state.me.name}\n${state.me.institution || ""}`);
+  const file = el("input", { type: "file", accept: ".pdf,.doc,.docx,.odt,.txt,.png,.jpg,.jpeg" });
+  const send = el("button", { type: "button", disabled: !to || !data.can_send, onclick: async (e) => {
+    const body = { action: "send", note: note.value };
+    const chosen = file.files[0];
+    if (chosen) {
+      if (chosen.size > 10 * 1024 * 1024) { result.textContent = "The file is larger than 10 MB"; return; }
+      const bytes = new Uint8Array(await chosen.arrayBuffer());
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      Object.assign(body, { file_name: chosen.name, file_b64: btoa(text) });
+    }
+    act(e.target, body);
+  } }, to ? `Send to ${to.email}` : "No working address");
+  const unclear = data.events.filter((e) => e.action === "data_checked").at(-1)?.detail.verdict === "unclear";
+  return el("section", { class: "panel approve-here needs-you" },
+    el("h2", {}, "This paper needs you"),
+    el("p", {}, unclear
+      ? "The data checker could not match the files to what the paper reports. Open the files below and decide: ask the author about them, or close the request if they are fine."
+      : "The author asked for something only you can give, like a signed agreement or your review protocol. The agents never sign or send these for you."),
+    asked ? el("blockquote", { class: "statement asked" }, asked.body.startsWith("From:") ? asked.body.split("\n\n").slice(1).join("\n\n") : asked.body) : null,
+    el("h3", {}, "Answer the author"),
+    el("p", { class: "muted small" }, "Write a short note, attach the signed form or your protocol, and it goes from your own Gmail in the same conversation. The agents then wait for the author's reply as usual."),
+    data.can_send ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send from here. ", el("a", { href: "#/account" }, "Go to Account")),
+    el("label", {}, "Your message", note),
+    el("label", {}, "Attach a file (PDF, Word, text or image, up to 10 MB)", file),
+    el("div", { class: "row actions" }, send,
+      el("button", { type: "button", class: "quiet", onclick: (e) => act(e.target, { action: "done", note: "Answered the author myself" }) }, "I answered them myself"),
+      el("button", { type: "button", class: "quiet", onclick: (e) => act(e.target, { action: "close", note: "Closed by the researcher" }) }, "Close this request")),
+    result);
 }
 
 // Emails waiting for approval
@@ -762,8 +849,8 @@ async function emailsPage() {
         el("li", {}, "You read and approve emails one by one, or all at once. After approving all, later ones follow the same pattern."),
         el("li", {}, "Your name, ORCID, institution and PROSPERO ID are in the body."),
         el("li", {}, "No links, so nothing looks like phishing."),
-        el("li", {}, "One reminder after 14 days, then a co-author, then the editor once."),
-        el("li", {}, "Every author can say no and is never written to again."))),
+        el("li", {}, "One reminder after 14 days, then a co-author, then the editor once, only when the journal has a data policy."),
+        el("li", {}, "An author who says no, or an address that bounces, is never written to again. The code stops it."))),
     capPanel(act),
   ];
   if (!emails.length) {
@@ -826,6 +913,8 @@ async function reportPage() {
         el("li", {}, "Say in your methods that Research Helper sent the requests."),
         el("li", {}, "Nothing here was written by the AI. It is counted from the log."))),
   ];
+  const csv = el("button", { class: "quiet", type: "button", onclick: () => downloadReport(review, r) }, "Download table (CSV)");
+  const print = el("button", { class: "quiet", type: "button", onclick: () => window.print() }, "Print or save as PDF");
   const copy = el("button", { class: "quiet", type: "button", onclick: async (e) => {
     try { await navigator.clipboard.writeText(r.methods_text); e.target.textContent = "Copied"; }
     catch { e.target.textContent = "Select the text and copy it"; }
@@ -834,6 +923,7 @@ async function reportPage() {
   const box = (n, label, href, tone = "") => el("a", { class: `pbox ${tone}`, href }, el("strong", {}, n), el("span", {}, label));
   show(withSide([
     head("PRISMA item 9", "Built only from the record of requests and replies, never written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
+    review ? el("div", { class: "row actions no-print" }, csv, print) : null,
     el("section", { class: "pflow", "aria-label": "Request outcomes" },
       el("div", { class: "prow" }, box(t.papers, "papers in the review", "#/papers"),
         box(t.data_public, "data already public, not asked", "#/papers?group=found", "side good")),
@@ -852,9 +942,28 @@ async function reportPage() {
       el("thead", {}, el("tr", {}, el("th", {}, "Study"), el("th", {}, "Emails sent"), el("th", {}, "Outcome"))),
       el("tbody", {}, r.studies.length ? null : el("tr", {}, el("td", { colspan: 3, class: "muted" }, "No studies yet.")), r.studies.map((s) => el("tr", {},
         el("td", {}, el("a", { href: `#/papers/${s.case_id}` }, s.title || s.doi)),
-        el("td", {}, s.emails_sent.map((m) => `${m.kind} ${m.date}`).join(", ") || "none"),
-        el("td", {}, s.outcome))))),
+        el("td", {}, s.emails_sent.map((m) => `${KIND_WORDS[m.kind] || m.kind} ${m.date}`).join(", ") || "none"),
+        el("td", {}, s.outcome, s.note ? el("span", { class: "faint block" }, s.note) : null))))),
   ], side, "report"));
+}
+
+const KIND_WORDS = { request: "request", reminder: "reminder", coauthor: "co-author", editor: "editor", reply: "follow-up" };
+
+// The study table as a CSV file the researcher can open in Excel or attach to their review records.
+function downloadReport(review, r) {
+  const cell = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  const rows = [["Study", "DOI", "Data route", "Contacts", "Emails sent", "Outcome", "Note", "Files received (SHA-256)", "Public data links"]];
+  for (const s of r.studies) {
+    rows.push([s.title || "", s.doi, s.data_route || "", s.contacts.join("; "),
+      s.emails_sent.map((m) => `${KIND_WORDS[m.kind] || m.kind} ${m.date}`).join("; "), s.outcome, s.note || "",
+      s.files.map((f) => `${f.name} (${f.sha256})`).join("; "), (s.data_links || []).map((l) => l.url).join("; ")]);
+  }
+  rows.push([], ["Methods text"], [r.methods_text]);
+  const blob = new Blob(["\ufeff" + rows.map((row) => row.map(cell).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const link = el("a", { href: URL.createObjectURL(blob), download: `prisma-item-9-review-${review.id}.csv` });
+  document.body.append(link);
+  link.click();
+  setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
 }
 
 // Account
@@ -970,36 +1079,42 @@ function aboutPage() {
   setChrome("about");
   const pages = ["dashboard", "new", "papers", "emails", "report", "account", "agents"];
   show(
-    head("About Research Helper", "What it does, how it works and what every page means"),
+    head("About Research Helper", "What it does, how it works and what every page and word means"),
     el("section", { class: "about-intro" },
       el("div", { class: "panel" },
         el("h2", {}, "What it is"),
         el("p", {}, "A systematic review needs the data behind every paper it includes"),
         el("p", {}, "Some papers put their data in public, many say it is available on request and some offer nothing. Finding out which is which, then asking every author, waiting and reminding takes weeks, so most review teams never do it"),
         el("p", {}, "Research Helper does that whole part for you. Five AI agents find the papers on your topic, read each data statement and sort every paper by how you can get its data"),
-        el("p", {}, "When the data is already public you get the link straight away. When it is offered on request the agents write to the authors from your own email, follow up and check the files that come back. Papers that offer nothing are still counted for your report"),
-        el("p", {}, "You keep the final say on everything")),
+        el("p", {}, "When the data is already public you get the link straight away. When it is offered on request the agents write to the authors from your own email, follow up, replace an address that bounced, ask again for a missing part and check the files that come back. Papers that offer nothing are still counted for your report"),
+        el("p", {}, "When an author wants a signed agreement or your protocol, the paper comes to you with a short email, and you answer from the paper's page. You keep the final say on everything")),
       el("div", { class: "panel" },
         el("h2", {}, "What it never does"),
         el("ul", { class: "rules" },
-          el("li", {}, "Never sends the first email of a review without you"),
+          el("li", {}, "Never sends an email you have not approved, one by one or all at once"),
           el("li", {}, "Never invents, changes or cleans data"),
           el("li", {}, "Never writes data of its own. Every file and link you get is the original from the author or the repository"),
-          el("li", {}, "Never writes to an address it did not find in a paper, a university page or the journal"),
-          el("li", {}, "Never signs an agreement for you"),
-          el("li", {}, "Never writes to an author who said no"),
+          el("li", {}, "Never writes to an address it did not find in a paper, a university page or the journal's website"),
+          el("li", {}, "Never signs an agreement or sends your protocol for you"),
+          el("li", {}, "Never writes again to an author who said no, or to an address that bounced. The code stops it"),
+          el("li", {}, "Never presses an author who gave a real reason, like consent or ethics rules, for the rest of the data"),
+          el("li", {}, "Never writes to a journal editor without first finding the journal's data policy"),
           el("li", {}, "Never sends more than 40 emails a day")))),
     el("section", { class: "spaced" },
       el("h2", {}, "How it works"),
       el("ol", { class: "how" }, HOW_STEPS.map(([t, d]) => el("li", {}, el("strong", {}, t), el("span", {}, d))))),
     el("section", { class: "spaced" },
-      el("h2", {}, "Every page and word"),
-      el("p", { class: "muted" }, "Open a card to read it. Each one scrolls on its own"),
-      aboutCards([
-        { key: "words", title: "Words you will see", body: el("div", { class: "guide-body", tabindex: "0" },
-          el("dl", {}, WORDS.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)]))) },
-        ...pages.map((p) => ({ key: p, title: GUIDES[p].title, body: guideBody(GUIDES[p]) })),
-      ])),
+      el("h2", {}, "How it keeps you and the authors safe"),
+      el("ul", { class: "how safe" }, SAFEGUARDS.map(([t, d]) => el("li", {}, el("strong", {}, t), el("span", {}, d))))),
+    el("section", { class: "spaced" },
+      el("h2", {}, "Every word explained"),
+      el("p", { class: "muted" }, "Every term you will meet on these pages and in the emails, in one place. The box scrolls on its own"),
+      el("div", { class: "panel words-box guide-body", tabindex: "0", role: "region", "aria-label": "Every word explained" },
+        el("dl", {}, WORDS.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)])))),
+    el("section", { class: "spaced" },
+      el("h2", {}, "Every page"),
+      el("p", { class: "muted" }, "Open a card to read about a page"),
+      aboutCards(pages.map((p) => ({ key: p, title: GUIDES[p].title, body: guideBody(GUIDES[p]) })))),
   );
 }
 

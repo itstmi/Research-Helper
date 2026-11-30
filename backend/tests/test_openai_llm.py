@@ -81,3 +81,30 @@ def test_models_per_agent_share_objects_and_need_a_key():
     assert models["orchestrator"].model == "gemini-3.8-flash"
     with pytest.raises(ValueError):
         build_models(specs, "gemini-3.8-flash", ["k"], "")
+
+
+def test_thinking_summary_is_kept_and_a_model_without_reasoning_is_asked_again(monkeypatch):
+    bodies = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "reasoning" in body:
+            return httpx.Response(400, json={"error": {"message": "Unsupported parameter: 'reasoning'"}})
+        return httpx.Response(200, json={"output": [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Read the paper first."}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "Done"}]}]})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(openai_llm.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler)))
+    model = OpenAIResponses(model="gpt-6-luna", api_key="sk-x")
+    request = LlmRequest(contents=[types.Content(role="user", parts=[types.Part.from_text(text="hi")])])
+
+    async def run():
+        return [r async for r in model.generate_content_async(request)]
+
+    response = asyncio.run(run())[0]
+    assert [b.get("reasoning") for b in bodies] == [{"summary": "auto"}, None]
+    assert model.reasoning_summary is False
+    thought, text = response.content.parts
+    assert thought.thought and thought.text == "Read the paper first." and text.text == "Done"

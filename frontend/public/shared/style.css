@@ -218,6 +218,8 @@ select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid
 .seg { flex: 1; border-radius: 4px; background: var(--line); transition: transform .15s; }
 .seg:hover, .seg:focus-visible { transform: scaleY(1.5); }
 .s-data_received { background: #8fc1a9; }
+/* Partial data: striped, so it never reads as complete */
+.s-partial { background: repeating-linear-gradient(135deg, #8fc1a9 0 4px, #e7a08a 4px 8px); }
 .s-waiting_researcher { background: var(--lamp); }
 .s-waiting_reply { background: #6d8bb5; }
 .s-working, .s-new, .s-reading { background: #b9c2d6; }
@@ -229,7 +231,10 @@ select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid
 .clock { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 18px; margin-top: 18px; padding: 14px 18px; border-radius: 10px; border: 1px dashed #8fc1a977; background: #8fc1a90d; }
 .clock .label { display: block; font-size: 12.5px; color: var(--faint); }
 .clock strong { font-family: var(--serif); font-size: 22px; font-weight: 400; }
-.clock > span { color: var(--muted); font-size: 14px; }
+.clock > span { color: var(--muted); font-size: 14px; line-height: 1.5; }
+.clock > div:first-child { padding-right: 18px; border-right: 1px solid var(--line); white-space: nowrap; }
+.clock .row { justify-content: end; }
+.clock button { white-space: nowrap; }
 .timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
 .timeline li { position: relative; padding: 8px 0 8px 14px; font-size: 14px; }
 .timeline li::before { content: ""; position: absolute; left: -21px; top: 15px; width: 10px; height: 10px; border-radius: 50%; background: var(--night); border: 2px solid var(--lamp); }
@@ -323,7 +328,9 @@ td a:hover { color: var(--lamp); text-decoration: underline; }
   .flow > .stage::after { display: none; }
   .papers > li > a { grid-template-columns: 1fr; }
   .papers .meta { justify-items: start; }
-  .clock { grid-template-columns: 1fr; }
+  .clock { grid-template-columns: 1fr; gap: 10px; }
+  .clock > div:first-child { padding: 0 0 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .clock .row { justify-content: start; }
 }
 @media (max-width: 560px) { .two { grid-template-columns: 1fr; } .flow { grid-template-columns: 1fr; } }
 
@@ -478,3 +485,40 @@ label.check input { width: 18px; height: 18px; margin: 2px 0 0; padding: 0; acce
 @media (max-width: 760px) { .papers .item { grid-template-columns: 1fr; } .papers .item .meta { justify-items: start; } }
 .panel.start .muted.small { margin: 0; font-size: 13px; line-height: 1.5; }
 .panel.start .switcher { margin: 4px 0 0; }
+
+/* Dashboard: who worked, on what and why (the steps themselves are in the agent view) */
+.agents-now { margin: 6px 0 10px; color: var(--muted); font-size: 14px; }
+.agents-now.busy { color: var(--lamp); }
+.runs-mini { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; font-size: 14px; }
+.runs-mini li { padding-left: 12px; border-left: 2px solid var(--line); }
+.runs-mini a { color: var(--paper); }
+.runs-mini .faint, .runs-mini .why { display: block; color: var(--faint); font-size: 13px; }
+
+/* Paper page: what the data checker found, and a paper that needs the researcher */
+.check-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); font-size: 14px; }
+.check-note.complete { border-color: #8fc1a966; }
+.check-note.partial, .check-note.unclear { border-color: #e7a08a66; }
+.needs-you textarea, .needs-you input[type=file] { width: 100%; }
+.needs-you h3 { margin-top: 16px; font-size: 18px; }
+.faint.block { display: block; margin-top: 2px; }
+
+@media print {
+  html, body { background: #fff !important; color: #000 !important; }
+  .bar, .mode-banner, .credit, .side-col, .no-print, .picker, button, .back { display: none !important; }
+  .with-side { display: block !important; }
+  a { color: #000 !important; text-decoration: none; }
+  .pbox, .paper-letter, table, th, td { color: #000 !important; background: #fff !important; border-color: #999 !important; }
+  .faint, .muted { color: #444 !important; }
+}
+
+/* About: safeguards as a plain list with a lamp mark, and one scrolling box with every word */
+.how.safe li::before { content: "✓"; }
+.how.safe li:not(:last-child)::after { display: none; }
+.words-box.guide-body { max-height: 460px; padding: 16px 20px; border: 1px solid var(--line); max-width: 900px; }
+.words-box dl { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 8px 18px; margin: 0; }
+.words-box dt { font-weight: 700; color: var(--paper); }
+.words-box dd { margin: 0; color: var(--muted); font-size: 14.5px; }
+@media (max-width: 560px) { .words-box dl { grid-template-columns: 1fr; gap: 2px; } .words-box dd { margin-bottom: 10px; } }
+
+.statement.asked { white-space: pre-wrap; }
+.row.actions.no-print { margin: 4px 0 18px; }

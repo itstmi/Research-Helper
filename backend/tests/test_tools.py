@@ -46,7 +46,7 @@ def test_first_email_waits_for_approval_then_sends(tools):
     assert result["status"] == "awaiting_approval"
 
     # Waiting for a reply makes no sense before the email is out, and the case must not sleep forever.
-    held = t["set_next_step"](case, "request", "waiting_reply", 336, "test")
+    held = t["set_next_step"](case, "request", "waiting_reply", 336, "Asked the author", "test")
     assert held["state"] == "working" and held["wake_at"] is None and "note" in held
 
     approve_review(db, mail, researcher, db.list_reviews(researcher)[0]["id"])
@@ -75,7 +75,7 @@ def test_reminder_only_after_fourteen_days(tools):
 def test_cannot_step_backwards(tools):
     db, _, t, case, _ = tools
     db.update_case(case, step="coauthor")
-    assert "error" in t["set_next_step"](case, "request", "working", 1, "test")
+    assert "error" in t["set_next_step"](case, "request", "working", 1, "Asked again", "test")
 
 
 def test_live_mailbox_keeps_drafts_without_gmail(tmp_path):
@@ -291,3 +291,113 @@ def test_machine_phrases_are_refused(tmp_path):
     assert any("hope this email finds you" in p for p in problems)
     plain = body.replace("I hope this email finds you well. ", "")
     assert not check_email(db, case, details, {"role": "author"}, "request", plain)
+
+
+def _sent_request(db, mail, t, case, researcher, email="omar.farooq@example.org", name="Omar Farooq"):
+    db.set_setting(f"review_{db.get_case(case)['review_id']}_approved", "yes")
+    t["record_contact"](case, email, "corresponding", name, "paper")
+    return t["send_email"](case, email, "request", "Data request", GOOD_BODY)
+
+
+def test_a_bounced_address_is_closed_and_a_coauthor_is_written_to_at_once(tmp_path):
+    db = Database(tmp_path / "b.db")
+    researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789",
+                                   institution="Aga Khan University")
+    review = db.add_review(researcher, "Vitamin D in TB", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.5555/sandbox.004")
+    mail = SandboxMail(db, tmp_path / "files")
+    t = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
+    assert _sent_request(db, mail, t, case, researcher)["status"] == "sent"
+    bounce = mail.fetch_new()[0]["message_id"]  # the bounce comes straight back
+    labelled = t["label_reply"](case, bounce, "bounce", 0.99, "The address does not exist")
+    assert labelled["contact_closed"] == "omar.farooq@example.org"
+    assert db.list_contacts(case)[0]["status"] == "bounced"
+
+    reminder = t["send_email"](case, "omar.farooq@example.org", "reminder", "Reminder", GOOD_BODY)
+    assert any("bounced" in p for p in reminder["problems"])
+    assert t["record_contact"](case, "hina.javed@example.org", "coauthor", "Hina Javed", "paper")["ok"]
+    assert t["send_email"](case, "hina.javed@example.org", "coauthor", "Data request", GOOD_BODY)["status"] == "sent"
+    again = t["send_email"](case, "hina.javed@example.org", "coauthor", "Data request", GOOD_BODY)
+    assert "This co-author was already written to" in again["problems"]
+
+
+def test_after_a_no_nobody_on_the_paper_is_written_to(tools):
+    db, mail, t, case, researcher = tools
+    _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
+    no = db.add_message(case, "in", "From: ayesha.rahman@example.org\n\nNo, please do not contact me.", status="received")
+    t["label_reply"](case, no, "refused", 0.95, "Said no")
+    assert db.list_contacts(case)[0]["status"] == "refused"
+    t["record_contact"](case, "imran.qureshi@example.org", "coauthor", "Imran Qureshi", "paper")
+    blocked = t["send_email"](case, "imran.qureshi@example.org", "coauthor", "Data request", GOOD_BODY)
+    assert any("said no" in p for p in blocked["problems"])
+
+
+def test_editor_needs_the_journal_policy_and_a_reply_needs_a_message(tmp_path):
+    db = Database(tmp_path / "e.db")
+    researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789",
+                                   institution="Aga Khan University")
+    review = db.add_review(researcher, "Vitamin D in TB", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.5555/sandbox.005")
+    mail = SandboxMail(db, tmp_path / "files")
+    t = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
+    _sent_request(db, mail, t, case, researcher, "nadia.hussain@example.org", "Nadia Hussain")
+    assert any("there is none" in p for p in t["send_email"](case, "nadia.hussain@example.org", "reply", "Re", GOOD_BODY)["problems"])
+    assert t["record_contact"](case, "editor.maternal@example.org", "editor", "Editorial office", "journal")["ok"]
+    early = t["send_email"](case, "editor.maternal@example.org", "editor", "Data", GOOD_BODY)
+    assert any("data policy" in p for p in early["problems"])
+    assert t["journal_details"](case)["data_policy"]
+    assert t["send_email"](case, "editor.maternal@example.org", "editor", "Data", GOOD_BODY)["status"] == "sent"
+
+
+def test_live_journal_policy_must_be_a_sentence_from_a_page_we_read(tmp_path):
+    db = Database(tmp_path / "j.db")
+    researcher = db.add_researcher("a@b.pk", "A")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/econ")
+    paper = {"title": "Zinc", "journal": "Journal of Zinc", "year": 2025, "text": "x", "source_url": "https://x.org/1",
+             "statement": None, "authors": []}
+    page = (b"<html><p>Data policy</p><p>Authors must make the data behind their findings available on reasonable "
+            b"request.</p><p>Contact the editorial office at office@zincjournal.org</p></html>")
+    ctx = Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f", sources=lambda doi: paper, sandbox=False,
+                  download=lambda url, max_bytes=0: (url, "text/html", page))
+    t = {f.__name__: f for group in build_tools(ctx).values() for f in group}
+    assert "how" in t["journal_details"](case)
+    db.set_setting(f"case_{case}_allowed", '["https://zincjournal.org/policy"]')
+    read = t["read_web_page"](case, "https://zincjournal.org/policy")
+    sentence = read["data_policy_lines"][0]
+    assert "error" in t["record_journal_policy"](case, "https://zincjournal.org/policy", "Authors must share everything always.")
+    assert t["record_journal_policy"](case, "https://zincjournal.org/policy", sentence)["ok"]
+    assert t["record_contact"](case, "office@zincjournal.org", "editor", "Editorial office", "journal")["ok"]
+    assert "error" in t["record_contact"](case, "made.up@zincjournal.org", "editor", "Editor", "journal")
+
+
+def test_data_check_keeps_one_verdict_and_needs_a_file(tools):
+    db, mail, t, case, _ = tools
+    assert "error" in t["report_data_check"](case, "complete", "", "Nothing yet")
+    from research_helper.files import store_file
+    store_file(db, mail.files_dir, case, "data.csv", "id,arm\n1,placebo\n")
+    assert "error" in t["report_data_check"](case, "fine", "", "x")
+    assert t["report_data_check"](case, "partial", "the vitamin D group", "Only the placebo group came")["ok"]
+    assert db.get_case(case)["data_check"] == "partial"
+
+
+def test_needs_you_and_data_arrived_tell_the_researcher(tools):
+    db, mail, t, case, _ = tools
+    t["set_next_step"](case, "request", "waiting_researcher", 0, "The author wants a signed agreement", "Sign it")
+    notes = [e for e in db.list_events(case_id=case) if e["action"] == "researcher_notified"]
+    assert len(notes) == 1 and "needs you" in notes[0]["detail"]["subject"]
+    assert db.get_case(case)["next_wake_at"] is None
+    assert "error" in t["set_next_step"](case, "request", "data_received", 0, "Data came", "x")
+
+
+def test_searches_are_capped(topic_tools):
+    db, t, review, _ = topic_tools
+    for _ in range(4):
+        assert "works" in t["search_papers"](review, "vitamin")
+    assert "error" in t["search_papers"](review, "zinc")
+
+
+def test_snippets_never_cut_a_word():
+    from research_helper.tools import email_snippets
+    text = "Correspondence to Professor Bilal Ahmed, Department of Medicine, bilal@uni.edu.pk, Lahore Pakistan today"
+    snippet = email_snippets(text, width=30)[0]
+    assert snippet.split()[0] in text.split() and snippet.split()[-1] in text.split()

@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import hashlib
 import hmac
 import logging
@@ -22,6 +24,7 @@ from pydantic import BaseModel, Field
 from research_helper import clock, config, sandbox_data
 from research_helper.db import Database
 from research_helper.engine import Engine
+from research_helper.files import RESEARCHER_EXTENSIONS, RESEARCHER_MAX_BYTES, store_file
 from research_helper.gmail import Gmail, GmailError
 from research_helper.llm import build_models
 from research_helper.mail import LiveMail, SandboxMail
@@ -343,6 +346,9 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
         if bad or not dois:
             raise HTTPException(400, f"Check these DOIs: {', '.join(bad) or 'none given'}")
         papers = [(d, None) for d in dois]
+    if space.sandbox:
+        # Every sandbox review starts on today's real date and time; the clock only moves when the researcher asks.
+        space.db.set_setting("clock_offset_hours", 0)
     review_id = space.db.add_review(
         researcher["id"], data.title, prospero_id=data.prospero_id, input_kind=data.input_kind,
         topic=data.topic.strip() if data.input_kind == "topic" else None,
@@ -369,14 +375,97 @@ def case_detail(case_id: int, space=Depends(workspace), researcher=Depends(curre
     case = db.get_case_for_researcher(case_id, researcher["id"])
     if not case:
         raise HTTPException(404, "Case not found")
+    keep = ("id", "filename", "sha256", "size", "created_at")
     return {
         "case": case,
         "contacts": db.list_contacts(case_id),
         "messages": db.list_messages(case_id),
-        "files": [{k: f[k] for k in ("id", "filename", "sha256", "size", "created_at")} for f in db.list_files(case_id)],
+        "files": [{k: f[k] for k in keep} for f in db.list_files(case_id)],
+        "sent_files": [{k: f[k] for k in keep} for f in db.list_files(case_id, origin="researcher")],
         "data_links": db.list_data_links(case_id),
         "events": db.list_events(case_id=case_id),
+        "reply_to": _reply_contact(db, case_id),
+        "can_send": space.mail.connected_for(researcher["id"]),
     }
+
+
+def _reply_contact(db, case_id):
+    """The author the researcher would answer: the last address we wrote to that still works."""
+    contacts = {c["id"]: c for c in db.list_contacts(case_id)}
+    for message in reversed(db.list_messages(case_id)):
+        contact = contacts.get(message["contact_id"])
+        if message["direction"] == "out" and message["status"] == "sent" and contact and contact["status"] == "active":
+            return {"email": contact["email"], "name": contact["name"]}
+    return None
+
+
+class Answer(BaseModel):
+    # send: the researcher's own reply to the author, with the signed form or protocol attached.
+    # done: the researcher dealt with it outside this tool. close: stop asking for this paper.
+    action: Literal["send", "done", "close"]
+    note: str = Field(default="", max_length=4000)
+    file_name: str | None = Field(default=None, max_length=200)
+    file_b64: str | None = Field(default=None, max_length=RESEARCHER_MAX_BYTES * 4 // 3 + 8)
+
+
+@app.post("/api/cases/{case_id}/answer")
+async def answer(case_id: int, data: Answer, space=Depends(workspace), researcher=Depends(current_researcher)):
+    """What the researcher does with a paper that needs them. The agents never sign or send a form themselves."""
+    db = space.db
+    case = db.get_case_for_researcher(case_id, researcher["id"])
+    if not case:
+        raise HTTPException(404, "Case not found")
+    if case["state"] != "waiting_researcher":
+        raise HTTPException(400, "This paper is not waiting for you")
+    note = data.note.strip()
+    later = (db.now() + timedelta(days=14)).isoformat(timespec="seconds")
+    if data.action == "close":
+        db.update_case(case_id, state="closed", step="closed", next_wake_at=None)
+        db.log_event("researcher", "closed_by_researcher", {"note": note or "Closed by the researcher"}, case_id=case_id)
+        return {"ok": True}
+    if data.action == "done":
+        db.update_case(case_id, state="waiting_reply", next_wake_at=later)
+        db.log_event("researcher", "handled_myself", {"note": note or "Answered the author outside Research Helper"},
+                     case_id=case_id)
+        return {"ok": True}
+
+    to = _reply_contact(db, case_id)
+    if not to:
+        raise HTTPException(400, "There is no working address for this author. Close the request or answer them yourself.")
+    if len(note) < 20:
+        raise HTTPException(400, "Write a short message to the author")
+    if not space.mail.connected_for(researcher["id"]):
+        raise HTTPException(400, "Connect your Gmail on the Account page first.")
+    if sent_in_last_day(db, researcher["id"]) >= DAILY_EMAIL_LIMIT:
+        raise HTTPException(400, "The daily email limit is reached. Try again tomorrow.")
+    attachment = None
+    if data.file_b64:
+        name = Path(data.file_name or "").name
+        if Path(name).suffix.lower() not in RESEARCHER_EXTENSIONS:
+            raise HTTPException(400, "Attach a PDF, Word, text or image file")
+        try:
+            content = base64.b64decode(data.file_b64, validate=True)
+        except (binascii.Error, ValueError):
+            raise HTTPException(400, "The file could not be read. Choose it again.")
+        if len(content) > RESEARCHER_MAX_BYTES:
+            raise HTTPException(400, "The file is larger than 10 MB")
+        attachment = (name, content)
+    asked = [m for m in db.list_messages(case_id) if m["direction"] == "in"]
+    subject = asked[-1]["subject"] if asked and asked[-1]["subject"] else "Data request"
+    subject = subject if subject.lower().startswith("re:") else f"Re: {subject}"
+    contact = next(c for c in db.list_contacts(case_id) if c["email"] == to["email"])
+    try:
+        message_id = await asyncio.to_thread(space.mail.send, case_id, to["email"], subject, note, "reply", None, attachment)
+    except (RuntimeError, ValueError) as error:
+        raise HTTPException(502, f"The email was not sent: {error}")
+    db.set_message_contact(message_id, contact["id"])
+    if attachment:
+        store_file(db, space.files_dir, case_id, attachment[0], attachment[1], message_id=message_id, origin="researcher")
+    db.update_case(case_id, state="waiting_reply", next_wake_at=later)
+    db.log_event("researcher", "answered_author", {"to": to["email"], "file": attachment[0] if attachment else None},
+                 case_id=case_id)
+    asyncio.create_task(space.tick())
+    return {"ok": True}
 
 
 @app.get("/api/reviews/{review_id}/events")
@@ -387,6 +476,14 @@ def events(review_id: int, after_id: int = 0, space=Depends(workspace), research
             "busy": space.lock.locked() or searching, "searching": searching,
             "clock": space.db.now().isoformat(timespec="seconds"),
             "next": clock.next_step(space.db, review_id) if space.sandbox else None}
+
+
+@app.get("/api/reviews/{review_id}/runs")
+def runs(review_id: int, after_step: int = 0, space=Depends(workspace), researcher=Depends(current_researcher)):
+    """Each agent run with its input, thinking, tool calls, results and time, for the agent view."""
+    owned_review(space, review_id, researcher)
+    return {"runs": space.db.list_runs(review_id, researcher["id"], after_step=after_step),
+            "busy": space.lock.locked()}
 
 
 @app.get("/api/reviews/{review_id}/pending")

@@ -41,7 +41,10 @@ def test_reminder_is_named_and_done_when_settled(tmp_path):
     case = db.add_case(review, "10.5555/sandbox.007", title="Probiotics trial")
     wake = (db.now() + timedelta(days=14)).isoformat(timespec="seconds")
     db.update_case(case, state="waiting_reply", step="request", next_wake_at=wake)
-    assert clock.next_step(db, review)["what"].startswith("The reminder is due")
+    db.add_message(case, "out", "Dear Dr Shah", status="sent", subject="Data request", kind="request")
+    assert clock.next_step(db, review)["what"].startswith("No reply to the request yet, so the reminder is due")
+    db.add_message(case, "out", "Dear Dr Shah, a reminder", status="sent", subject="Reminder", kind="reminder")
+    assert "co-author" in clock.next_step(db, review)["what"]
 
     db.update_case(case, state="closed", next_wake_at=None)
     step = clock.next_step(db, review)

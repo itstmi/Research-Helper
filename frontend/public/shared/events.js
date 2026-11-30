@@ -10,7 +10,7 @@ const WHO = {
   researcher: "You",
 };
 
-const LABELS = {
+export const LABELS = {
   data_sent: "data sent",
   partial_data: "partial data",
   refused: "declined",
@@ -23,13 +23,35 @@ const LABELS = {
   other: "other reply",
 };
 
-export function describe(event) {
+const ROLES = { corresponding: "corresponding author", coauthor: "co-author", editor: "journal editor" };
+const STEP_WORDS = { request: "the request", reminder: "the reminder", coauthor: "a co-author", editor: "the journal editor", closed: "closed" };
+const STATE_WORDS = {
+  working: "the agents are working on it", waiting_reply: "waiting for a reply", waiting_researcher: "waiting for you",
+  data_received: "data received", closed: "closed",
+};
+const VERDICTS = {
+  complete: "Data checked: complete.",
+  partial: "Data checked: part of the data is missing.",
+  unclear: "Data checked: the files need your look.",
+};
+
+// Joined pieces of text each end with a full stop.
+const sentence = (t) => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
+
+// The paper a step is about, by title when the page knows it.
+function paperName(event, titles) {
+  const title = titles && titles[event.case_id];
+  if (!title) return event.case_id ? "a paper" : "the review";
+  return title.length > 70 ? `${title.slice(0, 69).trimEnd()}…` : title;
+}
+
+export function describe(event, titles = {}) {
   const d = event.detail || {};
   const who = WHO[event.agent] || event.agent;
   const base = { who, agent: event.agent, case: event.case_id, at: event.created_at };
   switch (event.action) {
     case "wake":
-      return { ...base, icon: "⏰", text: `Woke up the orchestrator for case ${event.case_id}.`, why: d.reason };
+      return { ...base, icon: "⏰", text: `Woke the orchestrator for ${paperName(event, titles)}.`, why: d.reason ? `Why: ${d.reason}` : null };
     case "search_started":
       return { ...base, icon: "⏰", text: `Started looking for papers on "${d.topic}".` };
     case "searched":
@@ -54,9 +76,11 @@ export function describe(event) {
     case "read_web_page":
       return { ...base, icon: "🔗", text: `Read ${d.url}.`, why: `${d.emails_seen} addresses written on it` };
     case "reply_received":
-      return { ...base, icon: "📥", text: `A reply arrived for case ${event.case_id}.` };
+      return { ...base, icon: "📥", text: `A reply arrived for ${paperName(event, titles)}.` };
     case "contact_saved":
-      return { ...base, icon: "🔎", text: `Saved ${d.email} as ${d.role} author.`, why: `Evidence: "${d.evidence}"` };
+      return { ...base, icon: "🔎", text: `Saved ${d.email} as the ${ROLES[d.role] || d.role}.`, why: `Found in the source: "${d.evidence}"` };
+    case "policy_saved":
+      return { ...base, icon: "📜", text: "Found the journal's data policy on its own website.", why: `"${d.policy}"` };
     case "contact_rejected":
       return { ...base, icon: "🚫", text: `Rejected ${d.email}.`, why: "This address is not written in the source." };
     case "awaiting_approval":
@@ -66,18 +90,35 @@ export function describe(event) {
     case "email_blocked":
       return { ...base, icon: "🛑", text: `Blocked an email to ${d.to}.`, why: (d.problems || []).join("; ") };
     case "reply_labelled":
-      return { ...base, icon: "🏷️", text: `Reply read: ${LABELS[d.label] || d.label}.`,
-               why: `${d.summary || ""}${d.sent_to_researcher ? " Passed to you." : ""}` };
+      return { ...base, icon: "🏷️", text: `Reply read: ${LABELS[d.label] || "other reply"}.`,
+               why: [d.summary, d.contact_closed ? `${d.contact_closed} will not be written to again` : null,
+                     d.sent_to_researcher ? "Passed to you" : null].filter(Boolean).map(sentence).join(" ") };
     case "data_checked":
-      return { ...base, icon: "🧪", text: d.complete ? "Data checked: complete." : "Data checked: gaps found.", why: d.gaps };
-    case "decision":
+      // Older checks had only complete true or false.
+      return { ...base, icon: "🧪", text: VERDICTS[d.verdict] || (d.complete ? VERDICTS.complete : VERDICTS.partial),
+               why: [d.summary, d.missing ? `Missing: ${d.missing}` : null, d.gaps].filter(Boolean).map(sentence).join(" ") };
+    case "decision": {
       // Agents sometimes name a decision like a code word (reminder_sent); show it as words.
-      return { ...base, icon: "🧭", text: /^[a-z]+(_[a-z]+)+$/.test(d.decision || "")
-        ? d.decision.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()) + "." : d.decision, why: d.reason };
+      const text = /^[a-z]+(_[a-z]+)+$/.test(d.decision || "")
+        ? d.decision.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()) + "." : d.decision;
+      const where = d.state ? ` Now: ${STATE_WORDS[d.state] || "working"}.` : "";
+      return { ...base, icon: "🧭", text, why: `${d.reason || ""}${where}`.trim() };
+    }
     case "next_step":
-      return { ...base, icon: "⏳", text: `Next step: ${d.step}, ${d.state.replace("_", " ")}.`, why: d.reason };
+      // Kept for older reviews, which logged the next step apart from the decision.
+      return { ...base, icon: "⏳", text: `Next: ${STEP_WORDS[d.step] || d.step}, ${STATE_WORDS[d.state] || "working"}.`, why: d.reason };
     case "approved_email":
       return { ...base, icon: "✅", text: `Approved the email to ${d.to}.` };
+    case "researcher_notified":
+      return { ...base, icon: "🔔", text: d.sent ? "Emailed you a short note." : "A note for you (live mode emails it to you).", why: d.subject };
+    case "notify_failed":
+      return { ...base, icon: "⚠️", text: "Could not email you a note. The paper's page shows it.", why: d.subject };
+    case "answered_author":
+      return { ...base, icon: "📤", text: `You answered ${d.to}${d.file ? ` and attached ${d.file}` : ""}.` };
+    case "handled_myself":
+      return { ...base, icon: "✅", text: "You answered the author yourself. The agents wait for their reply.", why: d.note };
+    case "closed_by_researcher":
+      return { ...base, icon: "🛑", text: "You closed this request.", why: d.note };
     default:
       return { ...base, icon: "•", text: event.action.replaceAll("_", " ") };
   }
@@ -85,5 +126,6 @@ export function describe(event) {
 
 // Events worth showing to the researcher in "Recent" (not every internal step).
 export const RECENT_ACTIONS = new Set([
-  "paper_added", "search_finished", "data_route", "reply_received", "contact_saved", "awaiting_approval", "email_sent", "reply_labelled", "data_checked", "approved_email", "decision",
+  "paper_added", "search_finished", "data_route", "reply_received", "contact_saved", "awaiting_approval", "email_sent",
+  "reply_labelled", "data_checked", "approved_email", "decision", "answered_author", "handled_myself", "closed_by_researcher",
 ]);

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS cases (
     origin TEXT NOT NULL DEFAULT 'dois',
     data_route TEXT,
     fulltext_url TEXT,
+    data_check TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (review_id, doi)
@@ -82,6 +83,7 @@ CREATE TABLE IF NOT EXISTS contacts (
     source_url TEXT NOT NULL,
     source_excerpt TEXT NOT NULL,
     verified INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
     created_at TEXT NOT NULL
 );
 
@@ -107,6 +109,7 @@ CREATE TABLE IF NOT EXISTS files (
     sha256 TEXT NOT NULL,
     size INTEGER NOT NULL,
     path TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'author',
     created_at TEXT NOT NULL
 );
 
@@ -158,6 +161,31 @@ CREATE TABLE IF NOT EXISTS gmail_threads (
     UNIQUE (case_id, recipient)
 );
 
+-- One agent run (a wake-up of a paper or a paper search) and every step inside it, for the agent view.
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY,
+    review_id INTEGER REFERENCES reviews(id),
+    case_id INTEGER REFERENCES cases(id),
+    agent TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    input TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    seconds REAL,
+    error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS run_steps (
+    id INTEGER PRIMARY KEY,
+    run_id INTEGER NOT NULL REFERENCES runs(id),
+    agent TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    name TEXT,
+    content TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_runs_review ON runs (review_id);
+CREATE INDEX IF NOT EXISTS idx_steps_run ON run_steps (run_id);
 CREATE INDEX IF NOT EXISTS idx_cases_wake ON cases (next_wake_at);
 CREATE INDEX IF NOT EXISTS idx_events_review ON events (review_id);
 CREATE INDEX IF NOT EXISTS idx_events_case ON events (case_id);
@@ -178,6 +206,12 @@ ADDED_COLUMNS = [
     ("cases", "data_route", "TEXT"),
     ("cases", "fulltext_url", "TEXT"),
     ("events", "review_id", "INTEGER REFERENCES reviews(id)"),
+    # complete, partial or unclear: the data checker's verdict on the files received.
+    ("cases", "data_check", "TEXT"),
+    # active, bounced or refused. Code never writes to a bounced or refused address again.
+    ("contacts", "status", "TEXT NOT NULL DEFAULT 'active'"),
+    # author (data received) or researcher (a signed form or protocol the researcher sent).
+    ("files", "origin", "TEXT NOT NULL DEFAULT 'author'"),
 ]
 
 
@@ -383,7 +417,7 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    _CASE_FIELDS = {"title", "statement", "state", "step", "next_wake_at", "data_route", "fulltext_url"}
+    _CASE_FIELDS = {"title", "statement", "state", "step", "next_wake_at", "data_route", "fulltext_url", "data_check"}
 
     def add_data_link(self, case_id, url, label, source):
         with self.connect() as conn:
@@ -449,6 +483,10 @@ class Database:
             )
             return cur.lastrowid
 
+    def set_contact_status(self, contact_id, status):
+        with self.connect() as conn:
+            conn.execute("UPDATE contacts SET status = ? WHERE id = ?", (status, contact_id))
+
     def list_contacts(self, case_id):
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM contacts WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
@@ -463,6 +501,10 @@ class Database:
                 (case_id, contact_id, direction, kind, subject, body, label, status, external_id, self._stamp()),
             )
             return cur.lastrowid
+
+    def set_message_contact(self, message_id, contact_id):
+        with self.connect() as conn:
+            conn.execute("UPDATE messages SET contact_id = ? WHERE id = ?", (contact_id, message_id))
 
     def update_message(self, message_id, status=None, label=None, external_id=None):
         # A draft that is sent later takes the send time, so the daily cap and the 14 day reminder
@@ -511,18 +553,20 @@ class Database:
             row = conn.execute(sql, params).fetchone()
         return row["n"]
 
-    def add_file(self, case_id, filename, sha256, size, path, message_id=None):
+    def add_file(self, case_id, filename, sha256, size, path, message_id=None, origin="author"):
         with self.connect() as conn:
             cur = conn.execute(
-                "INSERT INTO files (case_id, message_id, filename, sha256, size, path, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (case_id, message_id, filename, sha256, size, path, self._stamp()),
+                "INSERT INTO files (case_id, message_id, filename, sha256, size, path, origin, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (case_id, message_id, filename, sha256, size, path, origin, self._stamp()),
             )
             return cur.lastrowid
 
-    def list_files(self, case_id):
+    def list_files(self, case_id, origin="author"):
+        """Files of a case. By default only those the authors sent; origin researcher lists what the researcher sent."""
         with self.connect() as conn:
-            rows = conn.execute("SELECT * FROM files WHERE case_id = ? ORDER BY id", (case_id,)).fetchall()
+            rows = conn.execute("SELECT * FROM files WHERE case_id = ? AND origin = ? ORDER BY id",
+                                (case_id, origin)).fetchall()
         return [dict(r) for r in rows]
 
     def queue_sandbox_reply(self, case_id, reply, due_at):
@@ -631,15 +675,51 @@ class Database:
         with self.connect() as conn:
             conn.execute("UPDATE gmail_threads SET seen_ids = ? WHERE id = ?", (json.dumps(seen_ids), thread_row_id))
 
+    # Agent runs, for the agent view. Times use the workspace clock, the length uses the real clock.
+    def start_run(self, agent, reason, input_text, review_id=None, case_id=None):
+        with self.connect() as conn:
+            cur = conn.execute("INSERT INTO runs (review_id, case_id, agent, reason, input, started_at) VALUES (?, ?, ?, ?, ?, ?)",
+                               (review_id, case_id, agent, reason, input_text, self._stamp()))
+            return cur.lastrowid
+
+    def add_run_step(self, run_id, agent, kind, name, content):
+        with self.connect() as conn:
+            conn.execute("INSERT INTO run_steps (run_id, agent, kind, name, content, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                         (run_id, agent, kind, name, content, self._stamp()))
+
+    def finish_run(self, run_id, seconds, error=None):
+        with self.connect() as conn:
+            conn.execute("UPDATE runs SET seconds = ?, error = ? WHERE id = ?", (round(seconds, 1), error, run_id))
+
+    def list_runs(self, review_id, researcher_id, after_step=0, limit=20):
+        """The newest runs of a review, oldest first, each with its steps newer than after_step.
+        A page that polls passes the last step id it has, so only new steps travel. A run still going has no seconds yet."""
+        with self.connect() as conn:
+            runs = [dict(r) for r in conn.execute(
+                "SELECT u.*, c.title AS paper_title, c.doi AS paper_doi FROM runs u LEFT JOIN cases c ON c.id = u.case_id "
+                "JOIN reviews r ON r.id = COALESCE(c.review_id, u.review_id) "
+                "WHERE r.id = ? AND r.researcher_id = ? ORDER BY u.id DESC LIMIT ?",
+                (review_id, researcher_id, limit))]
+            for run in runs:
+                run["steps"] = [dict(s) for s in conn.execute(
+                    "SELECT id, agent, kind, name, content, created_at FROM run_steps WHERE run_id = ? AND id > ? ORDER BY id",
+                    (run["id"], after_step))]
+        return runs[::-1]
+
     def keep_only_researcher(self, researcher_id):
         """Remove every other researcher's records. Used once when the old shared sandbox is split."""
         others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
         with self.connect() as conn:
-            for table in ("events", "sandbox_queue", "files", "messages", "contacts", "data_links", "case_sources"):
+            conn.execute(f"DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE case_id IN ({others}))", (researcher_id,))
+            for table in ("events", "sandbox_queue", "files", "messages", "contacts", "data_links", "case_sources", "runs"):
                 conn.execute(f"DELETE FROM {table} WHERE case_id IN ({others})", (researcher_id,))
             conn.execute(f"DELETE FROM cases WHERE id IN ({others})", (researcher_id,))
             conn.execute("DELETE FROM events WHERE review_id IN (SELECT id FROM reviews WHERE researcher_id != ?)",
                          (researcher_id,))
+            other_reviews = "SELECT id FROM reviews WHERE researcher_id != ?"
+            conn.execute(f"DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE review_id IN ({other_reviews}))",
+                         (researcher_id,))
+            conn.execute(f"DELETE FROM runs WHERE review_id IN ({other_reviews})", (researcher_id,))
             conn.execute("DELETE FROM reviews WHERE researcher_id != ?", (researcher_id,))
             conn.execute("DELETE FROM sessions WHERE researcher_id != ?", (researcher_id,))
             conn.execute("DELETE FROM researchers WHERE id != ?", (researcher_id,))

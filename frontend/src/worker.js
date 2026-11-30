@@ -31,6 +31,9 @@ export default {
     const asset = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(asset.body, asset);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
+    // Pages and scripts are small. Asking the browser to check for a newer copy every time means a new
+    // version is never hidden behind an old cached script.
+    response.headers.set("Cache-Control", "no-cache");
     return response;
   },
 };
