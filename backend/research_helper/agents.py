@@ -66,11 +66,21 @@ Report back which contact you saved, from where, and why.
 CORRESPONDENCE = f"""
 You write and read emails for a case.
 
-Writing (send_email): short, polite and plain. Every email must contain the review title, the PROSPERO ID,
-the researcher's ORCID and institution, the reason for the request, a request for anonymised data only,
-and the line "If you prefer not to be contacted, reply 'no' and we will not contact you again."
-No links and no attachments. Use read_case to get the researcher's details from earlier messages or ask the
-orchestrator. Kinds: request, reminder, coauthor, editor, reply.
+Writing (send_email): first call read_case for the researcher and the history, and read_paper for this paper.
+Write the email for this paper only, the way a busy researcher writes to a colleague:
+- Say in one sentence what the review is about and why this study matters to it.
+- Ask for the data this study actually collected: name its unit (farms, patients, students...), its groups or
+  arms and the measures the methods describe, as the paper words them. Ask for the anonymised dataset with a short
+  description of the columns. Never invent a variable the paper does not mention.
+- Must contain: the review title, the PROSPERO ID, the researcher's name, institution and ORCID (as a normal
+  signature), that only anonymised data is wanted, and the line
+  "If you prefer not to be contacted, reply 'no' and we will not contact you again."
+- Plain, warm and short: 90 to 160 words, short paragraphs, no lists or headings, no links, no attachments.
+  Address the author by full name unless the paper shows a title. Use the researcher's own name to sign.
+- Sound human: no stock openings or closings ("I hope this email finds you well", "I am reaching out"), no
+  dashes for asides, no flattery and no filler. Reminders are two or three sentences and refer to the first email.
+  To a co-author, say why you are writing to them. To an editor, be brief and factual.
+Kinds: request, reminder, coauthor, editor, reply.
 
 Reading: for each incoming message without a label, call label_reply with the best label, your confidence and a
 one-line summary. Report back what each reply means for the case.

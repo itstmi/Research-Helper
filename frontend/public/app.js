@@ -679,7 +679,7 @@ async function paperPage(id) {
       el("p", { class: "muted" }, "Download it from the source and check it yourself. The tool does not open these files"),
       dataLinks(data.data_links)) : null,
     group(c) === "request" ? stepTracker(c.step) : null,
-    waiting ? approvePanel(c.review_id, waiting) : null,
+    waiting ? approvePanel(c.review_id, c.id, waiting) : null,
     el("div", { class: "detail" },
       el("section", { class: "thread", "aria-label": "Correspondence" }, el("h2", {}, "Correspondence"),
         data.messages.length ? data.messages.map(letter) : el("p", { class: "muted" }, {
@@ -707,24 +707,33 @@ async function paperPage(id) {
 
 // Emails waiting for approval
 
-function approvePanel(reviewId, { emails, can_send: canSend }) {
-  const n = emails.length;
+// Sends some or all waiting emails of a review. ids = null sends all and lets later emails follow the same pattern.
+async function sendApproved(reviewId, ids, button, result, after) {
+  button.disabled = true;
+  try {
+    const r = await api(`/api/reviews/${reviewId}/approve`, { method: "POST", body: ids ? { message_ids: ids } : {} });
+    result.textContent = ids
+      ? `Sent. ${r.sent} ${r.sent === 1 ? "email" : "emails"} went out. The others still wait for you.`
+      : `Approved. ${r.sent} ${r.sent === 1 ? "email" : "emails"} sent. Later emails of this review follow the same rules without asking again.`;
+    setTimeout(after, 1500);
+  } catch (error) { result.textContent = error.message; button.disabled = false; }
+}
+
+function approvePanel(reviewId, caseId, { emails, can_send: canSend }) {
+  const mine = emails.filter((m) => m.case_id === caseId).map((m) => m.id);
+  const others = emails.length - mine.length;
   const result = el("div", { class: "approve-result", role: "status" });
-  const approve = el("button", { type: "button", disabled: !canSend, onclick: async (e) => {
-    e.target.disabled = true;
-    try {
-      const r = await api(`/api/reviews/${reviewId}/approve`, { method: "POST" });
-      result.textContent = `Approved. ${r.sent} ${r.sent === 1 ? "email" : "emails"} sent. Later emails follow the same rules without asking again.`;
-      setTimeout(() => { if (location.hash.startsWith("#/papers/")) route(); }, 1500);
-    } catch (error) { result.textContent = error.message; e.target.disabled = false; }
-  } }, `Approve and send ${n === 1 ? "this email" : `${n} emails`}`);
+  const again = () => { if (location.hash.startsWith("#/papers/")) route(); };
+  const one = el("button", { type: "button", disabled: !canSend || !mine.length,
+    onclick: (e) => sendApproved(reviewId, mine, e.target, result, again) }, "Approve and send this email");
   return el("section", { class: "panel approve-here" },
     el("h2", {}, "This email waits for you"),
     el("p", {}, "Read the request below. Nothing is sent until you approve it.",
-      n > 1 ? ` Approving sends all ${n} waiting emails of this review, the same as on the Emails page.` : ""),
+      others > 0 ? ` ${others} more ${others === 1 ? "email" : "emails"} of this review also wait. Read each one on the Emails page and send them one by one or all together.` : ""),
     canSend ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send it. Until then it stays here as a draft. ",
       el("a", { href: "#/account" }, "Go to Account")),
-    el("div", { class: "row actions" }, approve, el("a", { class: "more", href: "#/emails" }, "Check it on the Emails page"), result));
+    el("div", { class: "row actions" }, one,
+      others > 0 ? el("a", { class: "button quiet", href: "#/emails" }, `Check all ${emails.length} emails`) : null, result));
 }
 
 function checks(body) {
@@ -750,7 +759,7 @@ async function emailsPage() {
   const side = [
     sidePanel("Every email follows these rules",
       el("ul", { class: "rules" },
-        el("li", {}, "You approve the first email of a review. Later ones follow the same pattern."),
+        el("li", {}, "You read and approve emails one by one, or all at once. After approving all, later ones follow the same pattern."),
         el("li", {}, "Your name, ORCID, institution and PROSPERO ID are in the body."),
         el("li", {}, "No links, so nothing looks like phishing."),
         el("li", {}, "One reminder after 14 days, then a co-author, then the editor once."),
@@ -764,15 +773,12 @@ async function emailsPage() {
     return;
   }
   const result = el("div", { class: "approve-result", role: "status" });
-  const approve = el("button", { type: "button", disabled: !canSend, onclick: async (e) => {
-    e.target.disabled = true;
-    try {
-      const r = await api(`/api/reviews/${review.id}/approve`, { method: "POST" });
-      result.textContent = `Approved. ${r.sent} ${r.sent === 1 ? "email" : "emails"} sent. Later emails follow the same rules without asking again.`;
-    } catch (error) { result.textContent = error.message; e.target.disabled = false; }
-  } }, `Approve and send ${emails.length} ${emails.length === 1 ? "email" : "emails"}`);
+  const again = () => { if (location.hash === "#/emails") route(); };
+  const approve = el("button", { type: "button", disabled: !canSend,
+    onclick: (e) => sendApproved(review.id, null, e.target, result, again) },
+  `Approve and send all ${emails.length}`);
   show(withSide([
-    head("Emails waiting for you", "Read the request the agents wrote. Once you approve it, they send it and follow the same rules for every later email."),
+    head("Emails waiting for you", "Read each email the agents wrote. Send them one at a time, or approve all at once and later emails of this review follow the same rules without asking again."),
     canSend ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send these. Until then they stay here as drafts. ",
       el("a", { href: "#/account" }, "Go to Account")),
     emails.map((m) => el("article", { class: "draft" },
@@ -780,7 +786,12 @@ async function emailsPage() {
         el("dl", {}, el("dt", {}, "To"), el("dd", {}, m.to), el("dt", {}, "Subject"), el("dd", {}, m.subject), el("dt", {}, "Paper"), el("dd", {}, m.title || "")),
         el("div", { class: "body" }, m.body)),
       el("ul", { class: "checks", "aria-label": "Checks" }, checks(m.body).map(([label, ok]) =>
-        el("li", { class: ok ? "ok" : "miss" }, el("span", { "aria-hidden": "true" }, ok ? "✓" : "✕"), ` ${label}`))))),
+        el("li", { class: ok ? "ok" : "miss" }, el("span", { "aria-hidden": "true" }, ok ? "✓" : "✕"), ` ${label}`))),
+      (() => {
+        const done = el("span", { class: "approve-result", role: "status" });
+        return el("div", { class: "row actions" }, el("button", { class: "quiet", type: "button", disabled: !canSend,
+          onclick: (e) => sendApproved(review.id, [m.id], e.target, done, again) }, "Approve and send this one"), done);
+      })())),
     el("div", { class: "row actions" }, approve, result),
   ], side, "emails"));
 }

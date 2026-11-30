@@ -505,6 +505,11 @@ def check_email(db, case_id, researcher, contact, kind, body):
         problems.append("Must ask for anonymised data only")
     if "no further" not in body.lower() and "opt out" not in body.lower() and "not contact you again" not in body.lower():
         problems.append("Missing a line telling the author how to stop further emails")
+    # Phrases that make an email read like a machine wrote it.
+    for phrase in ("\u2014", "hope this email finds you", "hope this message finds you", "delve", "i am reaching out",
+                   "i'm reaching out", "valuable insights", "thank you for your time and consideration"):
+        if phrase in body.lower():
+            problems.append(f"Rewrite in plain words, without: {phrase}")
 
     sent = [m for m in db.list_messages(case_id) if m["direction"] == "out"]
     if kind == "request" and any(m["kind"] == "request" for m in sent):
@@ -537,9 +542,11 @@ def sent_in_last_day(db, researcher_id):
     return db.count_sent_since(since, researcher_id)
 
 
-def approve_review(db, mail, researcher_id, review_id):
-    """Researcher approves the first email; every waiting email of that review is sent."""
-    db.set_setting(f"review_{review_id}_approved", "yes")
+def approve_review(db, mail, researcher_id, review_id, message_ids=None):
+    """Send waiting emails of a review. With message_ids only those are sent; without, all of them, and later
+    emails of the review follow the same pattern without asking again."""
+    if message_ids is None:
+        db.set_setting(f"review_{review_id}_approved", "yes")
     sent = []
     with db.connect() as conn:
         rows = conn.execute(
@@ -547,6 +554,8 @@ def approve_review(db, mail, researcher_id, review_id):
             "WHERE m.status = 'awaiting_approval' AND r.researcher_id = ? AND r.id = ?",
             (researcher_id, review_id),
         ).fetchall()
+    if message_ids is not None:
+        rows = [row for row in rows if row["id"] in set(message_ids)]
     for row in rows:
         if sent_in_last_day(db, researcher_id) >= DAILY_EMAIL_LIMIT:
             # The rest wait for tomorrow. Approving again then sends them.

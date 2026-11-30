@@ -254,3 +254,40 @@ def test_threaded_tools_keep_name_signature_and_result(tools):
     assert inspect.iscoroutinefunction(read)
     assert list(inspect.signature(read).parameters) == ["case_id"]
     assert read.__doc__ and asyncio.run(read(case))["title"]
+
+
+def test_approve_one_email_sends_only_that_one(tmp_path):
+    db = Database(tmp_path / "one.db")
+    researcher = db.add_researcher("o@uni.edu.pk", "O", orcid="0000-0002-1825-0097", institution="AKU")
+    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    ids = []
+    for n in range(2):
+        case = db.add_case(review, f"10.1/{n}")
+        ids.append(db.add_message(case, "out", "Body", status="awaiting_approval", subject="S", kind="request"))
+        db.set_setting(f"pending_to_{ids[-1]}", f"a{n}@example.org")
+
+    class Mail:
+        sent = []
+        def send(self, case_id, to, subject, body, kind=None, message_id=None):
+            self.sent.append(message_id)
+            db.update_message(message_id, status="sent")
+
+    mail = Mail()
+    assert approve_review(db, mail, researcher, review, [ids[0]]) == [ids[0]]
+    assert mail.sent == [ids[0]] and db.get_setting(f"review_{review}_approved") is None
+    assert approve_review(db, mail, researcher, review) == [ids[1]]
+    assert db.get_setting(f"review_{review}_approved") == "yes"
+
+
+def test_machine_phrases_are_refused(tmp_path):
+    from research_helper.tools import check_email
+    db = Database(tmp_path / "p.db")
+    researcher = db.add_researcher("p@uni.edu.pk", "P")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/1")
+    details = {"id": researcher, "review_title": None, "orcid": None, "institution": None, "prospero_id": None}
+    body = ("I hope this email finds you well. Could you share the anonymised data? "
+            "If you prefer not to be contacted, reply 'no' and we will not contact you again.")
+    problems = check_email(db, case, details, {"role": "author"}, "request", body)
+    assert any("hope this email finds you" in p for p in problems)
+    plain = body.replace("I hope this email finds you well. ", "")
+    assert not check_email(db, case, details, {"role": "author"}, "request", plain)

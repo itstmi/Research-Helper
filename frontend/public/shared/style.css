@@ -81,6 +81,8 @@ label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
 input { font: inherit; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--night-deep); color: var(--paper); }
 button { font: inherit; font-weight: 700; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--lamp); background: var(--lamp); color: var(--night); cursor: pointer; }
 button.quiet { background: transparent; color: var(--lamp); }
+a.button { display: inline-block; font-weight: 700; padding: 9px 16px; border-radius: 8px; border: 1px solid var(--lamp); text-decoration: none; }
+a.button.quiet { background: transparent; color: var(--lamp); }
 button:disabled { opacity: .5; cursor: wait; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .error { color: var(--warn); font-size: 14px; }

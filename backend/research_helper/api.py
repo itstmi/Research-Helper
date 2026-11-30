@@ -396,20 +396,27 @@ def pending(review_id: int, space=Depends(workspace), researcher=Depends(current
     for case in space.db.list_cases(review_id, researcher["id"]):
         for message in space.db.list_messages(case["id"]):
             if message["status"] == "awaiting_approval":
-                waiting.append({"case_id": case["id"], "title": case["title"], "subject": message["subject"],
+                waiting.append({"id": message["id"], "case_id": case["id"], "title": case["title"], "subject": message["subject"],
                                 "body": message["body"], "kind": message["kind"],
                                 "to": space.db.get_setting(f"pending_to_{message['id']}")})
     return {"emails": waiting, "can_send": space.mail.connected_for(researcher["id"])}
 
 
+class Approve(BaseModel):
+    # Leave out to send every waiting email of the review; give ids to send only those.
+    message_ids: list[int] | None = Field(default=None, max_length=200)
+
+
 @app.post("/api/reviews/{review_id}/approve")
-async def approve(review_id: int, space=Depends(workspace), researcher=Depends(current_researcher)):
+async def approve(review_id: int, data: Approve | None = None, space=Depends(workspace),
+                  researcher=Depends(current_researcher)):
     review = owned_review(space, review_id, researcher)
     if not space.mail.connected_for(researcher["id"]):
         raise HTTPException(400, "Connect your Gmail on the Account page first. Your emails stay saved here.")
     try:
         # Sending talks to Google, so it runs off the event loop.
-        sent = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"])
+        sent = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"],
+                                       data.message_ids if data else None)
     except RuntimeError as error:
         raise HTTPException(502, f"Gmail did not send the email: {error}. It is still saved here.")
     asyncio.create_task(space.tick())
