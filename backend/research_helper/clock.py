@@ -39,10 +39,10 @@ def next_step(db, review_id):
             "SELECT COUNT(*) FROM messages m JOIN cases c ON c.id = m.case_id "
             "WHERE c.review_id = ? AND m.status = 'awaiting_approval'", (review_id,)).fetchone()[0]
         reply = conn.execute(
-            "SELECT q.due_at, q.reply, c.title FROM sandbox_queue q JOIN cases c ON c.id = q.case_id "
+            "SELECT q.due_at, q.reply, c.title, c.doi FROM sandbox_queue q JOIN cases c ON c.id = q.case_id "
             "WHERE c.review_id = ? AND q.delivered = 0 ORDER BY q.due_at LIMIT 1", (review_id,)).fetchone()
         wake = conn.execute(
-            f"SELECT next_wake_at, title, step, state FROM cases WHERE review_id = ? AND next_wake_at IS NOT NULL "
+            f"SELECT next_wake_at, title, doi, step, state FROM cases WHERE review_id = ? AND next_wake_at IS NOT NULL "
             f"AND state NOT IN ({','.join('?' * len(OPEN_STATES))}) ORDER BY next_wake_at LIMIT 1",
             (review_id, *OPEN_STATES)).fetchone()
         needs_you = conn.execute("SELECT COUNT(*) FROM cases WHERE review_id = ? AND state = 'waiting_researcher'",
@@ -52,11 +52,11 @@ def next_step(db, review_id):
                 "what": "Approve the first email. Nothing is sent and the clock has nothing to move to until you do"}
     options = []
     if reply:
-        options.append((reply["due_at"], f"{_sender(json.loads(reply['reply']))} about {_short(reply['title'])}"))
+        options.append((reply["due_at"], f"{_sender(json.loads(reply['reply']))} about {_short(reply['title'] or reply['doi'])}"))
     if wake:
         text = (WAKE_TEXT.get(wake["step"], "the agents look at the paper again") if wake["state"] == "waiting_reply"
-                else "the agents work on the paper")
-        options.append((wake["next_wake_at"], f"{text[0].upper()}{text[1:]} for {_short(wake['title'])}"))
+                else "the agents read the paper")
+        options.append((wake["next_wake_at"], f"{text[0].upper()}{text[1:]}: {_short(wake['title'] or wake['doi'])}"))
     if not options:
         what = (f"Nothing more happens on its own. {needs_you} paper{'s' if needs_you != 1 else ''} wait for you"
                 if needs_you else "Nothing more happens on its own. Every paper is settled")

@@ -37,7 +37,7 @@ export function describe(event) {
     case "paper_added":
       return { ...base, icon: "📄", text: `Added ${d.doi} to the review.`, why: d.reason };
     case "search_finished":
-      return { ...base, icon: "✅", text: `Finished the search with ${d.papers} papers.`, why: d.summary };
+      return { ...base, icon: "✅", text: `Finished the search with ${d.papers} paper${d.papers === 1 ? "" : "s"}.`, why: d.summary };
     case "search_failed":
       return { ...base, icon: "⚠️", text: "The paper search stopped.", why: d.reason };
     case "data_route": {

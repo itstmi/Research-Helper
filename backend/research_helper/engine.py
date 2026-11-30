@@ -83,6 +83,11 @@ class Engine:
         due = [c["id"] for c in self.db.due_cases()
                if c["state"] not in ("closed", "data_received", "waiting_researcher")]
         await asyncio.gather(*searches, *(self._wake_one(case_id) for case_id in due))
+        if searches:
+            # Papers the paper finder just added are read in the same round, not left until the next click.
+            new = [c["id"] for c in self.db.due_cases() if c["id"] not in due and c["state"] == "working"]
+            await asyncio.gather(*(self._wake_one(case_id) for case_id in new))
+            due += new
         return due
 
     async def _search_one(self, review_id):

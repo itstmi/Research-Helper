@@ -94,3 +94,29 @@ def test_reply_wakes_a_case_whatever_it_waited_for(tmp_path):
 
     asyncio.run(go())
     assert seen == [case]
+
+
+def test_papers_found_in_a_round_are_read_in_the_same_round(tmp_path):
+    db = Database(tmp_path / "n.db")
+    researcher = db.add_researcher("n@uni.edu.pk", "N")
+    review = db.add_review(researcher, "R", input_kind="topic", topic="zero tillage", paper_target=5)
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.case_locks = db, NoMail(), {}
+    woken = []
+
+    async def fake_search(review_id):
+        case = db.add_case(review_id, "10.5555/sandbox.017")
+        db.update_case(case, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+        db.set_search_state(review_id, "done")
+
+    async def fake_wake(case_id, reason):
+        woken.append(case_id)
+
+    engine.search, engine.wake = fake_search, fake_wake
+
+    async def go():
+        Engine.slots = asyncio.Semaphore(4)
+        await engine.tick()
+
+    asyncio.run(go())
+    assert len(woken) == 1
