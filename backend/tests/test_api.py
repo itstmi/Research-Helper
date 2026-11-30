@@ -213,8 +213,10 @@ def test_runs_belong_to_their_owner(client, api):
     assert data["runs"][-1]["steps"][0]["content"] == "Reading the paper first."
     step_id = data["runs"][-1]["steps"][0]["id"]
     assert client.get(f"/api/reviews/{review_id}/runs?mode=sandbox&after_step={step_id}").json()["runs"][-1]["steps"] == []
-    signup(client, "other@uni.edu.pk")
-    assert client.get(f"/api/reviews/{review_id}/runs?mode=sandbox").status_code == 404
+    from fastapi.testclient import TestClient
+    stranger = TestClient(api.app, base_url="https://testserver")
+    assert signup(stranger, "runs.stranger@uni.edu.pk").status_code == 200
+    assert stranger.get(f"/api/reviews/{review_id}/runs?mode=sandbox").status_code == 404
 
 
 def test_a_new_sandbox_review_starts_at_the_real_time(client, api):
