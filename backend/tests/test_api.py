@@ -11,6 +11,8 @@ def api(tmp_path_factory):
     os.environ.update({
         "DATABASE_PATH": str(folder / "live.db"),
         "SANDBOX_DIR": str(folder / "sandboxes"),
+        # A path that does not exist, so tests never copy the server's real old sandbox file.
+        "LEGACY_SANDBOX_DB": str(folder / "no_legacy_sandbox.db"),
         "FILES_DIR": str(folder / "files"),
         "SIGNUP_CODE": "night owl",
         "TURNSTILE_SECRET": "test-secret",
