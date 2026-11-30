@@ -472,10 +472,11 @@ async function dashboardPage() {
     const fresh = await dashboardData(review).catch(() => null);
     if (!still()) return;
     if (fresh) fillDashboard(slots, review, fresh, refresh);
-    if (!fresh || fresh[2].busy) state.poll = setTimeout(refresh, 4000);
+    // Keep watching even when the agents look idle: a reply or a search can start work again.
+    state.poll = setTimeout(refresh, !fresh || fresh[2].busy ? 4000 : 10000);
   };
   fillDashboard(slots, review, data, refresh);
-  if (data[2].busy) state.poll = setTimeout(refresh, 4000);
+  state.poll = setTimeout(refresh, data[2].busy ? 4000 : 10000);
 }
 
 function fillDashboard(slots, review, [cases, pending, feed], refresh) {
@@ -548,7 +549,7 @@ function paperRow(c, links) {
     el("div", { class: "title" }, el("strong", {}, c.title || "Reading the paper…"), el("span", { class: "doi" }, c.doi)),
     g === "request" ? stepTracker(c.step, true) : el("span", { class: "faint" }, g === "none" ? "Counted in your report" : "Agents are reading it"),
     el("div", { class: "meta" }, status,
-      g === "request" && c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null)));
+      g === "request" && c.next_wake_at && !c.awaiting_approval ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null)));
 }
 
 function searchProgress(review, cases) {
@@ -591,7 +592,7 @@ async function papersPage(query) {
   ], side, "papers"));
 
   const fill = ([all, feed]) => {
-    const wakes = all.filter((c) => group(c) === "request").map((c) => c.next_wake_at).filter(Boolean).sort();
+    const wakes = all.filter((c) => group(c) === "request" && !c.awaiting_approval).map((c) => c.next_wake_at).filter(Boolean).sort();
     slots.progress.replaceChildren(approvalNotice(all) || "", searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
     slots.agents.replaceChildren(feed.events.length
       ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map(feedLine))
@@ -639,10 +640,10 @@ async function papersPage(query) {
       if (!still()) return;
       fill(fresh);
     }
-    if (!fresh || busy(fresh)) state.poll = setTimeout(refresh, 5000);
+    state.poll = setTimeout(refresh, !fresh || busy(fresh) ? 4000 : 10000);
   };
   fill(data);
-  if (busy(data)) state.poll = setTimeout(refresh, 5000);
+  state.poll = setTimeout(refresh, busy(data) ? 4000 : 10000);
 }
 
 function letter(m) {
@@ -672,7 +673,7 @@ async function paperPage(id) {
     el("div", { class: "paper-meta" }, awaiting ? el("span", { class: "pill lamp" }, "approve the email") : group(c) === "request" ? pill(c.state) : pill(group(c)),
       el("a", { href: `https://doi.org/${c.doi}`, target: "_blank", rel: "noopener" }, c.doi),
       fullTextLink(c),
-      c.next_wake_at ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null),
+      c.next_wake_at && !awaiting ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null),
     c.statement ? el("blockquote", { class: "statement" }, c.statement) : null,
     data.data_links.length ? el("section", { class: "panel public-data" }, el("h2", {}, "Public data"),
       el("p", { class: "muted" }, "Download it from the source and check it yourself. The tool does not open these files"),
