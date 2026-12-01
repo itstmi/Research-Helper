@@ -10,10 +10,10 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from research_helper import web
+
 MAX_BYTES = 25 * 1024 * 1024
 MAX_REDIRECTS = 5
-TIMEOUT = httpx.Timeout(60.0, connect=15.0)
-HEADERS = {"User-Agent": "ResearchHelper/1.0 (systematic review data requests)"}
 
 
 class FetchError(Exception):
@@ -54,7 +54,7 @@ def download(url, client=None, max_bytes=MAX_BYTES):
     """Return (final_url, content_type, bytes). Raises FetchError for anything unsafe or too big."""
     own = client is None
     # trust_env off: no proxy settings from the environment can route these requests.
-    client = client or httpx.Client(timeout=TIMEOUT, headers=HEADERS, follow_redirects=False, trust_env=False)
+    client = client or web.client(follow_redirects=False, trust_env=False)
     try:
         for _ in range(MAX_REDIRECTS + 1):
             if not public_host(url):

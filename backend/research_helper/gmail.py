@@ -10,6 +10,8 @@ import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from research_helper import web
+
 log = logging.getLogger(__name__)
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -60,7 +62,7 @@ class Gmail:
             self.box = TokenBox(token_key)
         except ValueError:
             self.box = None
-        self.http = httpx.Client(timeout=timeout)
+        self.http = web.client(timeout=timeout)
         self._access = {}  # researcher id -> (access token, expires at)
 
     @property

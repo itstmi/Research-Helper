@@ -7,7 +7,6 @@ import logging
 import re
 import secrets
 import shutil
-import sqlite3
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -15,7 +14,6 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote
 
-import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
@@ -24,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 
 from research_helper import clock, config, sandbox_data
-from research_helper.db import Database
+from research_helper.db import Database, case_key, message_key
 from research_helper.engine import Engine
 from research_helper.files import RESEARCHER_EXTENSIONS, RESEARCHER_MAX_BYTES, content_problem, store_file
 from research_helper.gmail import Gmail, GmailError
@@ -33,12 +31,12 @@ from research_helper.mail import LiveMail, SandboxMail
 from research_helper.report import prisma_report
 from research_helper.sources import Core, Crossref, DataCite, LivePapers, OpenAlex, PubMed, Unpaywall, WebSearch
 from research_helper.tools import DAILY_EMAIL_LIMIT, Context, approve_review, build_tools, sent_in_last_day
+from research_helper.web import turnstile_ok
 
 log = logging.getLogger(__name__)
 
 SESSION_COOKIE = "rh_session"
 SESSION_HOURS = 12
-TURNSTILE_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
 DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/\S+")
 STEP_ORDER = ["request", "reminder", "coauthor", "editor"]
@@ -113,8 +111,7 @@ def sandbox_for(researcher_id):
         if not path.exists() and config.LEGACY_SANDBOX_DB.exists():
             # Keep earlier sandbox reviews: copy the old shared file, then drop everyone else's records.
             path.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(config.LEGACY_SANDBOX_DB) as source, sqlite3.connect(path) as target:
-                source.backup(target)
+            Database.copy_file(config.LEGACY_SANDBOX_DB, path)
             Database(path).keep_only_researcher(researcher_id)
         db = Database(path)
         files = config.SANDBOX_DIR / f"researcher_{researcher_id}_files"
@@ -299,17 +296,6 @@ def start_session(response, researcher_id):
     live_db.add_session(_token_hash(token), researcher_id, expires.isoformat())
     response.set_cookie(SESSION_COOKIE, token, httponly=True, secure=True, samesite="lax",
                         max_age=SESSION_HOURS * 3600)
-
-
-async def turnstile_ok(token, ip):
-    if not config.TURNSTILE_SECRET:
-        return False
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            result = await client.post(TURNSTILE_URL, data={"secret": config.TURNSTILE_SECRET, "response": token, "remoteip": ip})
-        return result.json().get("success") is True
-    except (httpx.HTTPError, ValueError):
-        return False
 
 
 def access_code_ok(answer):
@@ -559,7 +545,7 @@ async def ask_more(case_id: int, data: AskMore, space=Depends(workspace), resear
         taken = [m["kind"] for m in messages if m["direction"] == "out" and m["status"] == "sent"]
         step = max((k for k in taken if k in STEP_ORDER), key=STEP_ORDER.index, default="request")
     db.update_case(case_id, state="working", step=step, next_wake_at=db.now().isoformat(timespec="seconds"))
-    db.set_setting(f"case_{case_id}_ask_more", note)
+    db.set_setting(case_key(case_id, "ask_more"), note)
     db.log_event("researcher", "asked_for_more", {"note": note}, case_id=case_id)
     asyncio.create_task(space.tick())
     return {"ok": True}
@@ -661,7 +647,7 @@ def pending(review_id: int, space=Depends(workspace), researcher=Depends(current
             if message["status"] == "awaiting_approval":
                 waiting.append({"id": message["id"], "case_id": case["id"], "title": case["title"], "subject": message["subject"],
                                 "body": message["body"], "kind": message["kind"],
-                                "to": space.db.get_setting(f"pending_to_{message['id']}")})
+                                "to": space.db.get_setting(message_key(message['id'], "pending_to"))})
     return {"emails": waiting, "can_send": space.mail.connected_for(researcher["id"])}
 
 

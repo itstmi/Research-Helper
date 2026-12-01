@@ -1,9 +1,8 @@
-import os
 
 from google.adk.agents import LlmAgent
 from google.adk.tools.agent_tool import AgentTool
 
-from research_helper import trace
+from research_helper import config, trace
 
 RULES = """
 Rules you never break:
@@ -169,7 +168,7 @@ change, clean or fill in data.
 def _planner():
     """Ask the models for a short summary of their thinking, so the agent view can show why each step was taken.
     OpenAI models get the same through openai_llm. Set THINKING_SUMMARIES=0 to turn it off."""
-    if os.environ.get("THINKING_SUMMARIES", "1") == "0":
+    if not config.THINKING_SUMMARIES:
         return None
     try:
         from google.adk.planners import BuiltInPlanner

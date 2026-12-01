@@ -1,4 +1,6 @@
-const API = "https://rh-api.faahtech.pk";
+import { AGENT_SITE, API } from "../public/shared/config.js";
+
+const AGENT_HOST = new URL(AGENT_SITE).hostname;
 
 const SECURITY_HEADERS = {
   "Content-Security-Policy": [
@@ -23,7 +25,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     // The agent view lives in /agent; both sites share /shared.
-    if (url.hostname.startsWith("rh-agent.") && !url.pathname.startsWith("/shared/")) {
+    if (url.hostname === AGENT_HOST && !url.pathname.startsWith("/shared/")) {
       url.pathname = "/agent" + (url.pathname === "/" ? "/" : url.pathname);
     } else if (url.pathname.startsWith("/agent")) {
       return new Response("Not found", { status: 404 });

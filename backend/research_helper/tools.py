@@ -8,6 +8,7 @@ import threading
 from datetime import timedelta
 
 from research_helper import config, fetch, sandbox_data
+from research_helper.db import case_key, message_key, review_key
 from research_helper.files import describe_table, verify_checksum
 from research_helper.sources import data_links_in, email_in_source, find_upon_request, html_text
 
@@ -146,7 +147,7 @@ def _build_tools(ctx):
                                                        "review_title", "prospero_id")},
             # status bounced or refused: the code will not send to that address again.
             "contacts": contacts,
-            "journal_policy": db.get_setting(f"case_{case_id}_policy"),
+            "journal_policy": db.get_setting(case_key(case_id, "policy")),
             "messages": [
                 {k: m[k] for k in ("id", "direction", "kind", "subject", "label", "status", "created_at")}
                 | {"to": emails.get(m["contact_id"]) if m["direction"] == "out" else None, "body": m["body"][:1500]}
@@ -258,9 +259,9 @@ def _build_tools(ctx):
         if case["data_route"] and case["data_route"] != route:
             return {"error": f"The route is already {case['data_route']}. Only links can be added to it."}
         unread = not paper.get("full_text_found", True) and not paper.get("statement")
-        if route == "none" and unread and paper.get("source_errors") and not db.get_setting(f"case_{case_id}_route_wait"):
+        if route == "none" and unread and paper.get("source_errors") and not db.get_setting(case_key(case_id, "route_wait")):
             # A source was failing while the paper was read. Wait once, so an outage never closes a paper.
-            db.set_setting(f"case_{case_id}_route_wait", "1")
+            db.set_setting(case_key(case_id, "route_wait"), "1")
             return {"error": "A source failed while this paper was read, so its data statement may be missing. Do "
                              "not decide the route now: call set_next_step with step request, state working and "
                              "wake_in_hours 1, and say the paper is read again in an hour."}
@@ -287,11 +288,11 @@ def _build_tools(ctx):
         db.add_case_source(case_id, name, url, "\n".join(kept))
 
     def _allow(case_id, values):
-        key = f"case_{case_id}_allowed"
+        key = case_key(case_id, "allowed")
         db.set_setting(key, json.dumps(sorted(set(json.loads(db.get_setting(key, "[]"))) | set(values))))
 
     def _allowed(case_id, value):
-        return value in set(json.loads(db.get_setting(f"case_{case_id}_allowed", "[]")))
+        return value in set(json.loads(db.get_setting(case_key(case_id, "allowed"), "[]")))
 
     def find_author_papers(case_id: int, author_name: str) -> dict:
         """The author's newest open access papers (for a newer email when the paper's address bounced or none
@@ -401,10 +402,10 @@ def _build_tools(ctx):
         if ctx.sandbox:
             policy = sandbox_data.DATA_POLICIES.get(paper["journal"])
             if policy:
-                db.set_setting(f"case_{case_id}_policy", json.dumps({"text": policy, "url": f"journal://{paper['journal']}"}))
+                db.set_setting(case_key(case_id, "policy"), json.dumps({"text": policy, "url": f"journal://{paper['journal']}"}))
             return {"journal": paper["journal"], "editor_email": sandbox_data.EDITORS.get(paper["journal"]),
                     "data_policy": policy}
-        saved = db.get_setting(f"case_{case_id}_policy")
+        saved = db.get_setting(case_key(case_id, "policy"))
         return {"journal": paper.get("journal"), "editor_email": None,
                 "data_policy": json.loads(saved)["text"] if saved else None,
                 "how": (f"1. web_search for '{paper.get('journal')} data availability policy' and read the journal's own "
@@ -420,7 +421,7 @@ def _build_tools(ctx):
         page = next((src for src in db.list_case_sources(case_id) if src["url"] == url), None)
         if not page or sentence.lower() not in page["text"].lower() or len(sentence) < 20:
             return {"error": "Use a sentence exactly as data_policy_lines showed it, from a page read for this case"}
-        db.set_setting(f"case_{case_id}_policy", json.dumps({"text": sentence, "url": url}))
+        db.set_setting(case_key(case_id, "policy"), json.dumps({"text": sentence, "url": url}))
         log(case_id, "contact_finder", "policy_saved", {"url": url, "policy": sentence})
         return {"ok": True}
 
@@ -438,11 +439,10 @@ def _build_tools(ctx):
             log(case_id, "correspondence", "email_blocked", {"to": contact_email, "kind": kind, "problems": problems})
             return {"error": "Email not sent", "problems": problems}
 
-        review_key = f"review_{researcher['review_id']}_approved"
-        if db.get_setting(review_key) != "yes":
+        if db.get_setting(review_key(researcher['review_id'], "approved")) != "yes":
             message_id = db.add_message(case_id, "out", body, status="awaiting_approval", subject=subject,
                                         contact_id=contact["id"], kind=kind)
-            db.set_setting(f"pending_to_{message_id}", contact_email.lower())
+            db.set_setting(message_key(message_id, "pending_to"), contact_email.lower())
             log(case_id, "correspondence", "awaiting_approval", {"message_id": message_id, "to": contact_email})
             return {"ok": True, "status": "awaiting_approval", "message_id": message_id}
 
@@ -452,7 +452,7 @@ def _build_tools(ctx):
         except RuntimeError as error:
             message_id = db.add_message(case_id, "out", body, status="awaiting_approval", subject=subject,
                                         contact_id=contact["id"], kind=kind)
-            db.set_setting(f"pending_to_{message_id}", contact_email.lower())
+            db.set_setting(message_key(message_id, "pending_to"), contact_email.lower())
             log(case_id, "correspondence", "awaiting_approval", {"message_id": message_id, "to": contact_email,
                                                                   "note": str(error)})
             return {"ok": True, "status": "awaiting_approval", "message_id": message_id, "note": str(error)}
@@ -539,15 +539,14 @@ def _build_tools(ctx):
     # Paper finder (topic reviews only)
 
     def _seen(review_id):
-        return set(json.loads(db.get_setting(f"search_seen_{review_id}", "[]")))
+        return set(json.loads(db.get_setting(review_key(review_id, "search_seen"), "[]")))
 
     def read_review(review_id: int) -> dict:
         """The review's topic, how many papers the researcher wants, and the papers added so far."""
         review = db.get_review_by_id(review_id)
         if not review or review["input_kind"] != "topic":
             return {"error": "Not a topic review"}
-        with db.connect() as conn:
-            added = [dict(r) for r in conn.execute("SELECT doi, title FROM cases WHERE review_id = ?", (review_id,))]
+        added = db.list_review_papers(review_id)
         return {"title": review["title"], "topic": review["topic"], "papers_wanted": review["paper_target"],
                 "papers_added": added, "search_state": review["search_state"]}
 
@@ -560,11 +559,11 @@ def _build_tools(ctx):
         page = max(int(page), 1)
         limit = SANDBOX_SEARCH_LIMIT if ctx.sandbox else SEARCH_LIMIT
         with rules_lock:
-            done = int(db.get_setting(f"search_count_{review_id}", "0"))
+            done = int(db.get_setting(review_key(review_id, "search_count"), "0"))
             if done >= limit:
                 return {"error": f"You have run {done} searches, the most allowed. Add the papers that fit from what "
                                  "you found, then call finish_search."}
-            db.set_setting(f"search_count_{review_id}", done + 1)
+            db.set_setting(review_key(review_id, "search_count"), done + 1)
         if ctx.sandbox:
             matched, note = sandbox_data.search(query)
             works = [{"doi": p["doi"], "title": p["title"], "year": p["year"], "journal": p["journal"],
@@ -584,7 +583,7 @@ def _build_tools(ctx):
                      | {"abstract": (w.get("abstract") or "")[:800]} for w in found["works"] if w.get("doi")]
             result = {"count": found["count"], "works": works, "source_url": found["source_url"]}
         seen = _seen(review_id) | {w["doi"] for w in works}
-        db.set_setting(f"search_seen_{review_id}", json.dumps(sorted(seen)))
+        db.set_setting(review_key(review_id, "search_seen"), json.dumps(sorted(seen)))
         added = {c["doi"] for c in db.list_cases(review_id, review["researcher_id"])}
         for work in result["works"]:
             work["already_added"] = work["doi"] in added
@@ -724,7 +723,7 @@ def check_email(db, case_id, researcher, contact, kind, body, message_id=None):
             problems.append("The editor is contacted only once")
         if kind == "reply" and not any(m["kind"] == "editor" for m in to_this):
             problems.append("A reply to the editor is only possible after the editor email")
-        if not db.get_setting(f"case_{case_id}_policy"):
+        if not db.get_setting(case_key(case_id, "policy")):
             problems.append("The journal's data policy has not been found, so the editor is not written to")
     if kind == "reply":
         last_out = max((m["id"] for m in sent), default=0)
@@ -754,14 +753,9 @@ def approve_review(db, mail, researcher_id, review_id, message_ids=None):
     """Send waiting emails of a review. With message_ids only those are sent; without, all of them, and later
     emails of the review follow the same pattern without asking again."""
     if message_ids is None:
-        db.set_setting(f"review_{review_id}_approved", "yes")
+        db.set_setting(review_key(review_id, "approved"), "yes")
     sent = []
-    with db.connect() as conn:
-        rows = conn.execute(
-            "SELECT m.* FROM messages m JOIN cases c ON c.id = m.case_id JOIN reviews r ON r.id = c.review_id "
-            "WHERE m.status = 'awaiting_approval' AND r.researcher_id = ? AND r.id = ?",
-            (researcher_id, review_id),
-        ).fetchall()
+    rows = db.list_waiting_emails(researcher_id, review_id)
     if message_ids is not None:
         rows = [row for row in rows if row["id"] in set(message_ids)]
     blocked, held = [], 0
@@ -770,7 +764,7 @@ def approve_review(db, mail, researcher_id, review_id, message_ids=None):
             # The rest wait for tomorrow. Approving again then sends them.
             held = len(rows) - len(sent) - len(blocked)
             break
-        to = db.get_setting(f"pending_to_{row['id']}")
+        to = db.get_setting(message_key(row['id'], "pending_to"))
         # Things may have changed since the email was written (a refusal, a bounce), so every rule is checked again.
         contact = next((c for c in db.list_contacts(row["case_id"]) if c["id"] == row["contact_id"]), None)
         problems = check_email(db, row["case_id"], db.get_researcher_for_case(row["case_id"]), contact,

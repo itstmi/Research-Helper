@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -194,10 +194,26 @@ CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
 
 
 # Columns added after the first release. Older database files get them on start.
-# Settings stored per row id. Kept in one place so a reused id and a deleted account clear the same keys.
-REVIEW_KEYS = ("review_{}_approved", "search_seen_{}", "search_count_{}")
-CASE_KEYS = ("case_{}_allowed", "case_{}_policy", "case_{}_stalls", "case_{}_ask_more", "case_{}_route_wait")
-MESSAGE_KEYS = ("pending_to_{}",)
+# Settings stored per row id. Every key is made here, so a typo fails loudly instead of reading an empty
+# setting, and a reused id and a deleted account clear the same keys.
+REVIEW_SETTINGS = {"approved": "review_{}_approved", "search_seen": "search_seen_{}", "search_count": "search_count_{}"}
+CASE_SETTINGS = {name: f"case_{{}}_{name}" for name in ("allowed", "policy", "stalls", "ask_more", "route_wait")}
+MESSAGE_SETTINGS = {"pending_to": "pending_to_{}"}
+REVIEW_KEYS = tuple(REVIEW_SETTINGS.values())
+CASE_KEYS = tuple(CASE_SETTINGS.values())
+MESSAGE_KEYS = tuple(MESSAGE_SETTINGS.values())
+
+
+def review_key(review_id, name):
+    return REVIEW_SETTINGS[name].format(review_id)
+
+
+def case_key(case_id, name):
+    return CASE_SETTINGS[name].format(case_id)
+
+
+def message_key(message_id, name):
+    return MESSAGE_SETTINGS[name].format(message_id)
 
 ADDED_COLUMNS = [
     # How the researcher gave the papers: a topic, a list of DOIs, or DOIs already marked "upon request".
@@ -239,6 +255,12 @@ class Database:
                 conn.execute("UPDATE cases SET data_route = 'request' WHERE id IN "
                              "(SELECT case_id FROM messages WHERE direction = 'out')")
                 conn.execute("UPDATE cases SET data_route = 'none' WHERE data_route IS NULL AND state = 'closed'")
+
+    @staticmethod
+    def copy_file(source, target):
+        """Copy a whole database file safely, even while it is in use."""
+        with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(target)) as dst:
+            src.backup(dst)
 
     @contextmanager
     def connect(self):
@@ -430,6 +452,26 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def list_review_papers(self, review_id):
+        """DOI and title of every paper in a review."""
+        with self.connect() as conn:
+            rows = conn.execute("SELECT doi, title FROM cases WHERE review_id = ?", (review_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_cases_in_state(self, review_id, state):
+        with self.connect() as conn:
+            return conn.execute("SELECT COUNT(*) AS n FROM cases WHERE review_id = ? AND state = ?",
+                                (review_id, state)).fetchone()["n"]
+
+    def next_wake_case(self, review_id, skip_states):
+        """The paper of a review that wakes first, leaving out papers in skip_states. None if none waits."""
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT id, next_wake_at, title, doi, step, state FROM cases WHERE review_id = ? "
+                f"AND next_wake_at IS NOT NULL AND state NOT IN ({','.join('?' * len(skip_states))}) "
+                f"ORDER BY next_wake_at LIMIT 1", (review_id, *skip_states)).fetchone()
+        return dict(row) if row else None
+
     _CASE_FIELDS = {"title", "statement", "state", "step", "next_wake_at", "data_route", "fulltext_url", "data_check"}
 
     def add_data_link(self, case_id, url, label, source):
@@ -567,6 +609,30 @@ class Database:
             row = conn.execute(sql, params).fetchone()
         return row["n"]
 
+    def list_waiting_emails(self, researcher_id, review_id):
+        """Emails of one review that wait for the researcher's approval."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT m.* FROM messages m JOIN cases c ON c.id = m.case_id JOIN reviews r ON r.id = c.review_id "
+                "WHERE m.status = 'awaiting_approval' AND r.researcher_id = ? AND r.id = ?",
+                (researcher_id, review_id),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_waiting_emails(self, review_id):
+        with self.connect() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) AS n FROM messages m JOIN cases c ON c.id = m.case_id "
+                "WHERE c.review_id = ? AND m.status = 'awaiting_approval'", (review_id,)).fetchone()["n"]
+
+    def last_sent_kind(self, case_id):
+        """The kind of the last email that went out on a paper (request, reminder, ...), or None."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT kind FROM messages WHERE case_id = ? AND direction = 'out' AND status = 'sent' "
+                "ORDER BY id DESC LIMIT 1", (case_id,)).fetchone()
+        return row["kind"] if row else None
+
     def add_file(self, case_id, filename, sha256, size, path, message_id=None, origin="author"):
         with self.connect() as conn:
             cur = conn.execute(
@@ -589,6 +655,14 @@ class Database:
                 "INSERT INTO sandbox_queue (case_id, reply, due_at) VALUES (?, ?, ?)",
                 (case_id, json.dumps(reply), due_at),
             )
+
+    def next_sandbox_reply(self, review_id):
+        """The next sandbox reply still to arrive in a review: due_at, reply (text), title, doi. None if there is none."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT q.due_at, q.reply, c.title, c.doi FROM sandbox_queue q JOIN cases c ON c.id = q.case_id "
+                "WHERE c.review_id = ? AND q.delivered = 0 ORDER BY q.due_at LIMIT 1", (review_id,)).fetchone()
+        return dict(row) if row else None
 
     def take_due_sandbox_replies(self):
         with self.connect() as conn:

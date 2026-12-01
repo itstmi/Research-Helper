@@ -8,6 +8,7 @@ from google.genai import types
 
 from research_helper import config, trace
 from research_helper.agents import build_agents, build_paper_finder
+from research_helper.db import case_key
 
 log = logging.getLogger(__name__)
 APP = "research_helper"
@@ -85,7 +86,7 @@ class Engine:
             + f"Review: '{researcher['review_title']}'"
             + (f", PROSPERO {researcher['prospero_id']}." if researcher["prospero_id"] else ", not registered on PROSPERO.")
         )
-        asked = self.db.get_setting(f"case_{case_id}_ask_more")
+        asked = self.db.get_setting(case_key(case_id, "ask_more"))
         if asked:
             # Given whatever else woke the paper, so a reply arriving at the same moment never hides it.
             message += f" The researcher says part of the data is still missing: {asked}"
@@ -94,7 +95,7 @@ class Engine:
 
     def _reason(self, case):
         """Why a due case is woken, in plain words for the researcher and for the orchestrator."""
-        asked = self.db.get_setting(f"case_{case['id']}_ask_more")
+        asked = self.db.get_setting(case_key(case['id'], "ask_more"))
         if asked:
             return f"the researcher says part of the data is still missing: {asked}"
         if case["state"] in ("new", "working") and not any(m["direction"] == "out" for m in self.db.list_messages(case["id"])):
@@ -176,16 +177,16 @@ class Engine:
         now = self.db.now().isoformat(timespec="seconds")
         if case["state"] in ("closed", "data_received", "waiting_researcher") or not case["next_wake_at"] \
                 or case["next_wake_at"] > now or case["next_wake_at"] != before["next_wake_at"]:
-            self.db.set_setting(f"case_{case_id}_stalls", "0")
+            self.db.set_setting(case_key(case_id, "stalls"), "0")
             # The researcher's request for the missing part has been acted on.
-            self.db.set_setting(f"case_{case_id}_ask_more", "")
+            self.db.set_setting(case_key(case_id, "ask_more"), "")
             return
-        stalls = int(self.db.get_setting(f"case_{case_id}_stalls", "0") or 0) + 1
-        self.db.set_setting(f"case_{case_id}_stalls", str(stalls))
+        stalls = int(self.db.get_setting(case_key(case_id, "stalls"), "0") or 0) + 1
+        self.db.set_setting(case_key(case_id, "stalls"), str(stalls))
         if stalls >= 2:
             from research_helper.tools import hand_to_researcher
             # The researcher takes over; an old request for a missing part must not come back later.
-            self.db.set_setting(f"case_{case_id}_ask_more", "")
+            self.db.set_setting(case_key(case_id, "ask_more"), "")
             hand_to_researcher(self.db, self.mail, case_id,
                                "The agents stopped twice without deciding what to do next on this paper. "
                                "Look at it and answer the author, or close the request.")

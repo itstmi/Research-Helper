@@ -35,22 +35,11 @@ def next_step(db, review_id):
     """The next thing that will happen in this review: {at, what, kind}.
     kind is approve (the researcher must act first), due (the agents can act now), later (move the clock)
     or done (nothing more will happen on its own)."""
-    with db.connect() as conn:
-        waiting = conn.execute(
-            "SELECT COUNT(*) FROM messages m JOIN cases c ON c.id = m.case_id "
-            "WHERE c.review_id = ? AND m.status = 'awaiting_approval'", (review_id,)).fetchone()[0]
-        reply = conn.execute(
-            "SELECT q.due_at, q.reply, c.title, c.doi FROM sandbox_queue q JOIN cases c ON c.id = q.case_id "
-            "WHERE c.review_id = ? AND q.delivered = 0 ORDER BY q.due_at LIMIT 1", (review_id,)).fetchone()
-        wake = conn.execute(
-            f"SELECT id, next_wake_at, title, doi, step, state FROM cases WHERE review_id = ? AND next_wake_at IS NOT NULL "
-            f"AND state NOT IN ({','.join('?' * len(OPEN_STATES))}) ORDER BY next_wake_at LIMIT 1",
-            (review_id, *OPEN_STATES)).fetchone()
-        needs_you = conn.execute("SELECT COUNT(*) FROM cases WHERE review_id = ? AND state = 'waiting_researcher'",
-                                 (review_id,)).fetchone()[0]
-        last_kind = conn.execute(
-            "SELECT kind FROM messages WHERE case_id = ? AND direction = 'out' AND status = 'sent' ORDER BY id DESC LIMIT 1",
-            (wake["id"],)).fetchone() if wake else None
+    waiting = db.count_waiting_emails(review_id)
+    reply = db.next_sandbox_reply(review_id)
+    wake = db.next_wake_case(review_id, OPEN_STATES)
+    needs_you = db.count_cases_in_state(review_id, "waiting_researcher")
+    last_kind = db.last_sent_kind(wake["id"]) if wake else None
     if waiting:
         return {"at": None, "kind": "approve",
                 "what": "Approve the first email. Nothing is sent and the clock has nothing to move to until you do"}
@@ -59,7 +48,7 @@ def next_step(db, review_id):
         options.append((reply["due_at"], f"{_sender(json.loads(reply['reply']))} about {_short(reply['title'] or reply['doi'])}"))
     if wake:
         if wake["state"] == "waiting_reply" and last_kind:
-            text = WAKE_TEXT.get(last_kind["kind"], "the agents look at the paper again")
+            text = WAKE_TEXT.get(last_kind, "the agents look at the paper again")
         else:
             text = "the agents look at the paper"
         options.append((wake["next_wake_at"], f"{text[0].upper()}{text[1:]}: {_short(wake['title'] or wake['doi'])}"))

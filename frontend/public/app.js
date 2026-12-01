@@ -1,5 +1,5 @@
 import { api, el, fileUrl, when } from "/shared/api.js";
-import { TURNSTILE_SITEKEY } from "/shared/config.js";
+import { AGENT_SITE, TURNSTILE_SITEKEY } from "/shared/config.js";
 import { describe, LABELS, RECENT_ACTIONS } from "/shared/events.js";
 import { getMode, setMode } from "/shared/mode.js";
 import { guideBody, guideCard, GUIDES, SAFEGUARDS, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
@@ -524,7 +524,7 @@ async function dashboardPage() {
     sub: el("p", {}), strip: el("div", {}), cards: el("section", { class: "cards", "aria-label": "Summary" }),
     clock: el("div", {}), recent: el("div", {}), feed: el("div", {}),
   };
-  const agentLink = `https://rh-agent.faahtech.pk/?mode=${getMode()}${review ? `&review=${review.id}` : ""}`;
+  const agentLink = `${AGENT_SITE}/?mode=${getMode()}${review ? `&review=${review.id}` : ""}`;
   show(
     el("section", { class: "page-head" },
       el("div", {}, el("h1", {}, `${greeting()}, ${firstName()}`), slots.sub), headTools(review)),

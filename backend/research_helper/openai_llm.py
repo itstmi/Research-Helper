@@ -15,6 +15,8 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 from pydantic import Field
 
+from research_helper import web
+
 log = logging.getLogger(__name__)
 RESPONSES_URL = "https://api.openai.com/v1/responses"
 
@@ -136,7 +138,7 @@ class OpenAIResponses(BaseLlm):
             body["tools"] = tools
         if self.reasoning_summary:
             body["reasoning"] = {"summary": "auto"}
-        async with httpx.AsyncClient(timeout=httpx.Timeout(self.timeout, connect=15.0), trust_env=False) as client:
+        async with web.async_client(timeout=httpx.Timeout(self.timeout, connect=15.0), trust_env=False) as client:
             response = await client.post(RESPONSES_URL, json=body, headers={"Authorization": f"Bearer {self.api_key}"})
             if response.status_code == 400 and "reasoning" in response.text.lower() and "reasoning" in body:
                 # This model does not take a reasoning setting; ask again without it and remember.

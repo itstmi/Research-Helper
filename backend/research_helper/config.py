@@ -37,6 +37,8 @@ SCHEDULER_SECONDS = int(os.environ.get("SCHEDULER_SECONDS", "60"))
 AGENT_PARALLEL = int(os.environ.get("AGENT_PARALLEL", "4"))
 
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+# The models send a short summary of their thinking for the agent view. 0 turns it off for Gemini.
+THINKING_SUMMARIES = os.environ.get("THINKING_SUMMARIES", "1") != "0"
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 # Which model each agent uses: "gemini:<model id>" or "openai:<model id>". Empty means GEMINI_MODEL.
 AGENTS = ("paper_finder", "orchestrator", "contact_finder", "correspondence", "data_checker")

@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from research_helper import web
+
 OPENALEX_URL = "https://api.openalex.org"
 EUROPE_PMC_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 PMC_OAI_URL = "https://www.ncbi.nlm.nih.gov/pmc/oai/oai.cgi"
@@ -32,7 +34,6 @@ _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.IGNORECASE)
 _DOI_IN_TEXT_RE = re.compile(r"\b(10\.\d{4,9}/[^\s<>\"')\]]+)", re.IGNORECASE)
 _IN_PAPER_RE = re.compile(r"\b(?:(?:in|within)\s+(?:this|the)\s+(?:published\s+)?(?:article|paper|manuscript)"
                           r"|(?:supplementary|supporting)\s+(?:information|materials?|files?|data|tables?))", re.IGNORECASE)
-TIMEOUT = httpx.Timeout(60.0, connect=15.0)
 # A paper read while a source was failing is read again after this long, so a passing outage never decides it.
 RETRY_AFTER_SECONDS = 3600
 
@@ -70,7 +71,7 @@ class OpenAlex:
         if not api_key:
             raise ValueError("OpenAlex needs an API key")
         self.api_key = api_key
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
 
     def _get(self, path, params=None):
         params = dict(params or {}, api_key=self.api_key)
@@ -158,7 +159,7 @@ def summarise_work(work):
 
 class EuropePMC:
     def __init__(self, client=None):
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
 
     def find_pmcid(self, doi):
         response = self.client.get(f"{EUROPE_PMC_URL}/search", params={
@@ -345,7 +346,7 @@ class DataCite:
     """Datasets registered with a DOI that name the article as related (Zenodo, Dryad, Figshare and more)."""
 
     def __init__(self, client=None):
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
 
     def datasets_for(self, doi):
         doi = normalise_doi(doi)
@@ -476,7 +477,7 @@ class Crossref:
 
     def __init__(self, mailto, client=None):
         self.mailto = mailto
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
 
     def get_work(self, doi):
         path = f"/works/{normalise_doi(doi)}"
@@ -503,7 +504,7 @@ class Unpaywall:
 
     def __init__(self, email, client=None):
         self.email = email
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
 
     def pdf_links(self, doi):
         response = self.client.get(f"{UNPAYWALL_URL}/{normalise_doi(doi)}", params={"email": self.email})
@@ -523,7 +524,7 @@ class Core:
     """Full text harvested from university and subject repositories, in every field."""
 
     def __init__(self, api_key=None, client=None):
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     def full_text(self, doi):
@@ -555,7 +556,7 @@ class PubMed:
     """PubMed records often keep author emails in the affiliation, even for paywalled papers."""
 
     def __init__(self, email, client=None):
-        self.client = client or httpx.Client(timeout=TIMEOUT)
+        self.client = client or web.client()
         self.params = {"tool": "research_helper", "email": email} if email else {}
 
     def affiliations(self, doi):

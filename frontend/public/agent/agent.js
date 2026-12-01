@@ -1,4 +1,5 @@
 import { api, el, when } from "/shared/api.js";
+import { SITE } from "/shared/config.js";
 import { getMode } from "/shared/mode.js";
 import { guideCard } from "/shared/guides.js";
 
@@ -15,6 +16,8 @@ const AGENTS = [
 const NAMES = Object.fromEntries(AGENTS.map((a) => [a.id, a.name]));
 const ICONS = Object.fromEntries(AGENTS.map((a) => [a.id, a.icon]));
 
+// The logo leads back to the main site; its address comes from config.js.
+document.querySelector(".logo")?.setAttribute("href", SITE);
 const log = document.getElementById("log");
 const statusLine = document.getElementById("status");
 const lamps = Object.fromEntries(AGENTS.map((a) => [a.id, { node: null, count: 0, timer: null }]));
@@ -184,7 +187,7 @@ async function start() {
     if (!reviews.length) {
       // Connected but nothing to show yet. Look again every 15 seconds so a new review appears by itself.
       statusLine.textContent = "Connected, no review yet";
-      log.replaceChildren(el("p", { class: "empty" }, "No review yet. Start one on ", el("a", { href: "https://rh.faahtech.pk" }, "rh.faahtech.pk")));
+      log.replaceChildren(el("p", { class: "empty" }, "No review yet. Start one on ", el("a", { href: SITE }, new URL(SITE).host)));
       timer = setTimeout(start, 15000);
       return;
     }
@@ -197,7 +200,7 @@ async function start() {
   } catch (error) {
     if (error.status === 401) {
       statusLine.textContent = "Not logged in";
-      log.replaceChildren(el("p", { class: "empty" }, "Log in on ", el("a", { href: "https://rh.faahtech.pk" }, "rh.faahtech.pk"), " first, then reload this page."));
+      log.replaceChildren(el("p", { class: "empty" }, "Log in on ", el("a", { href: SITE }, new URL(SITE).host), " first, then reload this page."));
     } else {
       statusLine.textContent = "Cannot reach the server, trying again";
       timer = setTimeout(start, 15000);
