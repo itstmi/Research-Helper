@@ -634,3 +634,24 @@ def test_a_one_column_table_is_read(tmp_path):
     (tmp_path / "age.tsv").write_text("age\n34\n")
     assert describe_table(tmp_path / "age.csv")["row_count"] == 3
     assert describe_table(tmp_path / "age.tsv")["columns"] == ["age"]
+
+
+def test_a_paper_whose_full_text_could_not_be_read_is_not_counted_as_offering_no_data(tmp_path):
+    from research_helper.report import prisma_report
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("a@b.pk", "A")
+    review = db.add_review(researcher, "R")
+    case = db.add_case(review, "10.1/paywall")
+    paper = {"title": "Zinc", "journal": "J", "year": 2025, "text": "Zinc", "source_url": "https://doi.org/10.1/paywall",
+             "statement": None, "authors": [], "data_links": [], "full_text_found": False, "source_errors": True}
+    ctx = Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f", sources=lambda doi: paper, sandbox=False)
+    t = {f.__name__: f for group in build_tools(ctx).values() for f in group}
+    assert "full text could not be read" in t["read_paper"](case)["note"]
+    # A source was failing: the first "none" waits an hour instead of closing the paper.
+    assert "error" in t["set_data_route"](case, "none", "nothing found", [])
+    assert db.get_case(case)["state"] != "closed"
+    assert t["set_data_route"](case, "none", "The full text could not be read", [])["ok"]
+    report = prisma_report(db, review, researcher)
+    assert report["totals"]["not_read"] == 1 and report["totals"]["not_eligible"] == 0
+    assert report["studies"][0]["outcome"].startswith("data statement not checked")
+    assert "full text could not be obtained" in report["methods_text"]

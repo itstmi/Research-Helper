@@ -247,7 +247,8 @@ def test_report_says_only_what_the_record_shows(tmp_path):
 
 def test_methods_text_names_the_steps_that_happened():
     from research_helper.report import methods_text
-    totals = {"papers": 3, "not_asked": 0, "data_public": 0, "not_eligible": 0, "no_request": 0, "requested": 3,
+    totals = {"papers": 3, "not_asked": 0, "data_public": 0, "not_eligible": 0, "not_read": 0, "no_request": 0,
+              "requested": 3,
               "replied": 1, "no_response": 2, "data_received": 1, "data_matched": 1, "partial": 0, "refused": 0,
               "needs_researcher": 0, "other_reply": 0, "reminders": 2, "coauthors": 1, "editors": 0, "bounced": 0,
               "follow_ups": 0}

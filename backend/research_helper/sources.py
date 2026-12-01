@@ -1,4 +1,5 @@
 import re
+import time
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -32,6 +33,8 @@ _DOI_IN_TEXT_RE = re.compile(r"\b(10\.\d{4,9}/[^\s<>\"')\]]+)", re.IGNORECASE)
 _IN_PAPER_RE = re.compile(r"\b(?:(?:in|within)\s+(?:this|the)\s+(?:published\s+)?(?:article|paper|manuscript)"
                           r"|(?:supplementary|supporting)\s+(?:information|materials?|files?|data|tables?))", re.IGNORECASE)
 TIMEOUT = httpx.Timeout(60.0, connect=15.0)
+# A paper read while a source was failing is read again after this long, so a passing outage never decides it.
+RETRY_AFTER_SECONDS = 3600
 
 UPON_REQUEST_PATTERNS = [
     r"(?:available|provided|obtained|shared|accessible)\s+(?:from\s+[^.]{0,120}?\s+)?(?:up)?on\s+(?:reasonable\s+)?request",
@@ -419,15 +422,33 @@ class WebSearch:
         return pages
 
 
+# "Not publicly available, but available on request" is the most common offer of all, so a "not" only counts
+# in its own part of the sentence: the parts are split at these words.
+_CONTRAST_RE = re.compile(r"\b(?:but|however|although|though|whereas)\b", re.IGNORECASE)
+
+
+def _part_around(sentence, start, end):
+    """The part of a sentence, between contrast words, that holds the span start:end."""
+    before = [m.end() for m in _CONTRAST_RE.finditer(sentence, 0, start)]
+    after = _CONTRAST_RE.search(sentence, end)
+    return sentence[before[-1] if before else 0:after.start() if after else len(sentence)]
+
+
+def _only_code(part):
+    """The offer is about code, software or a questionnaire, not about data."""
+    return bool(_CODE_ONLY_RE.search(part)) and not _DATA_WORD_RE.search(part)
+
+
 def find_upon_request(text, in_data_statement=False):
     """A sentence offering data on request. Offers of other things (code, coefficients) do not count,
     unless the text is the paper's data availability statement, where every offer is about data."""
     if in_data_statement:
         # Each clause on its own: "The code is available on request; the data are not shared" is not an offer of data.
         for clause in _clauses(text):
-            if (_ON_REQUEST_RE.search(clause) and not _NEGATION_RE.search(clause)
-                    and not (_CODE_ONLY_RE.search(clause) and not _DATA_WORD_RE.search(clause))):
-                return " ".join(text.split())
+            for match in _ON_REQUEST_RE.finditer(clause):
+                part = _part_around(clause, match.start(), match.end())
+                if not _NEGATION_RE.search(part) and not _only_code(part):
+                    return " ".join(text.split())
         return None
     for match in _UPON_REQUEST_RE.finditer(text or ""):
         start = max(0, match.start() - 200)
@@ -436,7 +457,8 @@ def find_upon_request(text, in_data_statement=False):
         sentence_start = max(text.rfind(".", start, match.start()), text.rfind("\n", start, match.start())) + 1
         sentence_end = min([i for i in (text.find(".", match.end()), text.find("\n", match.end())) if i != -1] or [end])
         sentence = text[sentence_start:sentence_end]
-        if _DATA_WORD_RE.search(sentence) and not _NEGATION_RE.search(sentence):
+        part = _part_around(sentence, match.start() - sentence_start, match.end() - sentence_start)
+        if _DATA_WORD_RE.search(sentence) and not _NEGATION_RE.search(part) and not _only_code(part):
             return " ".join(text[start:end].split())
     return None
 
@@ -576,12 +598,14 @@ class LivePapers:
 
     def __call__(self, doi):
         doi = normalise_doi(doi)
-        if doi not in self.cache:
+        paper, expires = self.cache.get(doi, (None, 0))
+        if paper is None or (expires is not None and expires < time.monotonic()):
             paper = self._load(doi)
             if paper is None:
                 return None  # Not cached, so a passing network error is retried next time.
-            self.cache[doi] = paper
-        return self.cache[doi]
+            # Kept for good when every source answered; read again later when one of them failed.
+            self.cache[doi] = (paper, time.monotonic() + RETRY_AFTER_SECONDS if paper["source_errors"] else None)
+        return paper
 
     def _metadata(self, doi, tried):
         try:
@@ -611,6 +635,8 @@ class LivePapers:
             "reported": {}, "source_url": work["source_url"], "text": work["title"] or "", "statement": None,
             "full_text_found": False, "full_text_source": None, "is_oa": work.get("is_oa"),
             "sources": [], "tried": tried,
+            # A source that failed (not one that simply had nothing), so the record may be missing a part.
+            "source_errors": any(t["source"] == "OpenAlex" for t in tried),
         }
         self._from_pmc(doi, work, paper)
         if not paper["full_text_found"] and self.core:
@@ -637,6 +663,7 @@ class LivePapers:
                                         if d["url"].lower() not in {x["url"].lower() for x in paper["data_links"]}]
             except (httpx.HTTPError, ValueError) as error:
                 tried.append({"source": "DataCite", "result": failure(error)})
+                paper["source_errors"] = True
         # A link the researcher can open: the free copy we read, or the paper's own page.
         readable = paper["full_text_found"] and paper["full_text_source"] != "OpenAlex copy"
         paper["fulltext_url"] = safe_link(paper["source_url"] if readable else work.get("oa_url")) or f"https://doi.org/{doi}"
@@ -658,6 +685,7 @@ class LivePapers:
             xml = self.europe_pmc.full_text_xml(pmcid) if pmcid else None
         except httpx.HTTPError as error:
             paper["tried"].append({"source": "Europe PMC", "result": failure(error)})
+            paper["source_errors"] = True
             return
         if not xml:
             paper["tried"].append({"source": "Europe PMC", "result": "no full text"})
@@ -693,6 +721,7 @@ class LivePapers:
             found = self.core.full_text(doi)
         except (httpx.HTTPError, ValueError) as error:
             paper["tried"].append({"source": "CORE", "result": failure(error)})
+            paper["source_errors"] = True
             return
         if not found:
             paper["tried"].append({"source": "CORE", "result": "no full text"})
@@ -707,6 +736,7 @@ class LivePapers:
                 links = self.unpaywall.pdf_links(doi)
             except (httpx.HTTPError, ValueError) as error:
                 paper["tried"].append({"source": "Unpaywall", "result": failure(error)})
+                paper["source_errors"] = True
         if work.get("oa_url") and work["oa_url"].lower().endswith(".pdf") and work["oa_url"] not in links:
             links.append(work["oa_url"])
         if self.core:

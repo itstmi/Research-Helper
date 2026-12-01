@@ -196,7 +196,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
 # Columns added after the first release. Older database files get them on start.
 # Settings stored per row id. Kept in one place so a reused id and a deleted account clear the same keys.
 REVIEW_KEYS = ("review_{}_approved", "search_seen_{}", "search_count_{}")
-CASE_KEYS = ("case_{}_allowed", "case_{}_policy", "case_{}_stalls", "case_{}_ask_more")
+CASE_KEYS = ("case_{}_allowed", "case_{}_policy", "case_{}_stalls", "case_{}_ask_more", "case_{}_route_wait")
 MESSAGE_KEYS = ("pending_to_{}",)
 
 ADDED_COLUMNS = [

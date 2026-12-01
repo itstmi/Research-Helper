@@ -320,3 +320,16 @@ def test_a_reply_on_a_closed_paper_says_so_and_the_wake_message_has_no_empty_sup
     engine._run = fake_run
     asyncio.run(engine.wake(case, "a reply arrived"))
     assert "supervisor" not in sent[0] and "AKU. Review: 'R'" in sent[0]
+
+
+def test_a_paper_whose_email_was_stopped_at_approval_is_told_why(tmp_path):
+    db = Database(tmp_path / "why.db")
+    researcher = db.add_researcher("w@uni.edu.pk", "W")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/why")
+    db.add_message(case, "out", "Dear", status="blocked", subject="s", kind="request")
+    db.log_event("researcher", "email_blocked", {"problems": ["Missing institution: AKU"]}, case_id=case)
+    db.update_case(case, state="working")
+    engine = Engine.__new__(Engine)
+    engine.db = db
+    reason = engine._reason(db.get_case(case))
+    assert "stopped at approval" in reason and "Missing institution: AKU" in reason

@@ -265,3 +265,50 @@ def test_unsafe_addresses_never_crash_or_fetch():
     from research_helper.fetch import public_host
     for url in ("http://[::1", "http://example.org:99999/x", "http://" + "a" * 70 + ".org/x", "http://example.org:8080/x"):
         assert public_host(url) is False
+
+
+def test_not_public_but_on_request_is_an_offer():
+    offers = [
+        "The data are not publicly available due to privacy restrictions but are available from the corresponding "
+        "author upon reasonable request.",
+        "The datasets generated during the current study are not publicly available but are available from the "
+        "corresponding author on reasonable request.",
+        "Data are available upon reasonable request, but cannot be shared publicly.",
+    ]
+    refusals = [
+        "The data are not available on request.",
+        "Data will not be shared, but the code is available on request.",
+        "No data are available, even on request.",
+        "Data are not available, however the analysis code can be obtained on request.",
+    ]
+    for text in offers:
+        assert find_upon_request(text, in_data_statement=True) and find_upon_request(text), text
+    for text in refusals:
+        assert not find_upon_request(text, in_data_statement=True) and not find_upon_request(text), text
+
+
+def test_a_paper_read_while_a_source_failed_is_read_again_later(monkeypatch):
+    import httpx
+
+    from research_helper import sources
+    from research_helper.sources import LivePapers
+
+    class DownPMC(NoPMC):
+        calls = 0
+
+        def find_pmcid(self, doi):
+            DownPMC.calls += 1
+            raise httpx.ConnectTimeout("down")
+
+    papers = LivePapers(FakeOpenAlex(), europe_pmc=DownPMC(), download=lambda url: None, pdf_text=lambda data: "")
+    first = papers("10.1/down")
+    assert first["source_errors"] and not first["full_text_found"]
+    papers("10.1/down")
+    assert DownPMC.calls == 1  # kept for a while
+    clock = [sources.time.monotonic() + sources.RETRY_AFTER_SECONDS + 1]
+    monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
+    papers("10.1/down")
+    assert DownPMC.calls == 2  # read again after the wait
+
+    fine = LivePapers(FakeOpenAlex(), europe_pmc=NoPMC(), download=lambda url: None, pdf_text=lambda data: "")
+    assert fine("10.1/fine")["source_errors"] is False

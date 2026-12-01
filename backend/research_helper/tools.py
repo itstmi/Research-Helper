@@ -173,6 +173,12 @@ def _build_tools(ctx):
         view["sources"] = [{"name": src["name"], "url": src["url"]} for src in _sources(paper)]
         view["lines_with_emails"] = [f"[{src['name']}] {snippet}" for src in _sources(paper)
                                      for snippet in email_snippets(src["text"])][:40]
+        if not paper.get("full_text_found", True) and not paper.get("statement"):
+            # Without the full text nobody has read the data statement: the paper did not say "no data".
+            view["note"] = ("The full text could not be read, so this paper's data statement is unknown. "
+                            + ("A source failed just now; it is read again within the hour. " if paper.get("source_errors")
+                               else "")
+                            + "If you choose route none, say in the reason that the full text could not be read.")
         return view | {"upon_request_sentence": found, "origin": case["origin"],
                        "origin_meaning": ORIGIN_MEANING.get(case["origin"], "")}
 
@@ -251,6 +257,13 @@ def _build_tools(ctx):
             return {"error": "Authors have already been written to for this case. Keep route request and save any links."}
         if case["data_route"] and case["data_route"] != route:
             return {"error": f"The route is already {case['data_route']}. Only links can be added to it."}
+        unread = not paper.get("full_text_found", True) and not paper.get("statement")
+        if route == "none" and unread and paper.get("source_errors") and not db.get_setting(f"case_{case_id}_route_wait"):
+            # A source was failing while the paper was read. Wait once, so an outage never closes a paper.
+            db.set_setting(f"case_{case_id}_route_wait", "1")
+            return {"error": "A source failed while this paper was read, so its data statement may be missing. Do "
+                             "not decide the route now: call set_next_step with step request, state working and "
+                             "wake_in_hours 1, and say the paper is read again in an hour."}
         for url in link_urls:
             link = offered[url.lower()]
             db.add_data_link(case_id, link["url"], link["label"], link["source"])
@@ -258,7 +271,8 @@ def _build_tools(ctx):
         if route in ("found", "none"):
             fields.update(state="closed", step="closed", next_wake_at=None)
         db.update_case(case_id, **fields)
-        log(case_id, "orchestrator", "data_route", {"route": route, "reason": reason, "links": link_urls})
+        log(case_id, "orchestrator", "data_route", {"route": route, "reason": reason, "links": link_urls,
+                                                     "full_text_read": not unread})
         return {"ok": True, "route": route, "links_saved": len(link_urls)}
 
     def _notify(case_id, state, decision, reason):

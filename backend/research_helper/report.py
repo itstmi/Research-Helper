@@ -21,10 +21,11 @@ def prisma_report(db, review_id, researcher_id):
     rows = []
     # Every paper lands in exactly one box, so the flow always adds up:
     # papers = not asked + asked, asked = replied + no response, replied = the four reply outcomes.
-    # Not asked = data already public + no data offered + offered but no request could go out + not contacted yet.
+    # Not asked = data already public + no data offered + full text not read + offered but no request could go out
+    # + not contacted yet.
     # data_received counts every complete-looking delivery; data_matched is the part the data checker found complete.
     # The step counts (reminders, co-authors, editors, bounced, follow-ups) are studies where that really happened.
-    totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "no_request": 0,
+    totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "not_read": 0, "no_request": 0,
               "requested": 0, "replied": 0, "no_response": 0, "data_received": 0, "data_matched": 0, "partial": 0,
               "refused": 0, "needs_researcher": 0, "other_reply": 0,
               "reminders": 0, "coauthors": 0, "editors": 0, "bounced": 0, "follow_ups": 0}
@@ -62,6 +63,11 @@ def prisma_report(db, review_id, researcher_id):
                 totals["no_request"] += 1
                 decisions = [e["detail"].get("reason", "") for e in events if e["action"] == "decision"]
                 note = "" if by_team or not decisions else decisions[-1]
+            elif case["state"] == "closed" and any(e["action"] == "data_route" and e["detail"].get("route") == "none"
+                                                   and e["detail"].get("full_text_read") is False for e in events):
+                # Closed without the data statement ever being read: the paper did not say "no data".
+                outcome = "data statement not checked (the full text could not be read)"
+                totals["not_read"] += 1
             elif case["state"] == "closed":
                 outcome = "not eligible (no public data and no offer on request)"
                 totals["not_eligible"] += 1
@@ -125,6 +131,9 @@ def methods_text(t):
     studies = lambda count: _n(count, "study", "studies")
     parts = [f"Of {studies(t['papers'])} included, data were already publicly available for {t['data_public']} "
              f"(links recorded, not checked by the tool) and {t['not_eligible']} offered no data."]
+    if t["not_read"]:
+        parts.append(f"For {studies(t['not_read'])} the full text could not be obtained, so the data availability "
+                     f"statement was not checked.")
     if t["no_request"]:
         parts.append(f"{studies(t['no_request']).capitalize()} offered data on request but could not be asked "
                      f"(no working author address was found, or the review team closed the paper first).")

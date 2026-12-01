@@ -99,7 +99,14 @@ class Engine:
             return f"the researcher says part of the data is still missing: {asked}"
         if case["state"] in ("new", "working") and not any(m["direction"] == "out" for m in self.db.list_messages(case["id"])):
             return "a new paper to read"
-        last = [m for m in self.db.list_messages(case["id"]) if m["direction"] == "out" and m["status"] == "sent"]
+        out = [m for m in self.db.list_messages(case["id"]) if m["direction"] == "out"]
+        if out and out[-1]["status"] == "blocked":
+            # The researcher approved it, but a rule no longer allowed it (for example their profile changed).
+            stopped = [e["detail"] for e in self.db.list_events(case_id=case["id"]) if e["action"] == "email_blocked"]
+            problems = "; ".join(stopped[-1].get("problems") or []) if stopped else ""
+            return ("an email was stopped at approval because a rule no longer allows it"
+                    + (f" ({problems})" if problems else "") + ", so decide again what to send")
+        last = [m for m in out if m["status"] == "sent"]
         kind = last[-1]["kind"] if last else None
         return {
             "request": "the wait after the request is over with no reply, so the reminder is due",
