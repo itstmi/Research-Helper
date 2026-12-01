@@ -66,6 +66,11 @@ Guidance:
   - partial with a real reason from the author (consent, ethics approval, a legal or contract limit): respect it.
     Do not ask again and do not go to the editor. Close with state data_received and record the reason.
   - unclear: set state waiting_researcher and say what the researcher should look at.
+- The researcher says part of the data is still missing (the wake-up reason quotes them): ask correspondence to
+  reply to the author who sent the data and ask, politely and exactly, for what the researcher named. Keep the
+  step, set state waiting_reply and wait 14 days; the reminder, co-author and editor follow as usual. If that
+  author already gave a real reason for not sharing that part (consent, ethics, a legal limit), do not ask again:
+  set state waiting_researcher and say so.
 - Refusal: the code stops every email for this paper. Close the case and record the reason; this is a valid
   outcome for the PRISMA report.
 {RULES}

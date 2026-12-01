@@ -44,6 +44,7 @@ export const GUIDES = {
       ["Address no longer works", "The email bounced. That address is never used again and the agents write to a newer address or another author straight away"],
       ["Next check", "The day the agents look at a paper again. Nothing happens to it before then unless a reply comes in"],
       ["Opening a paper", "Shows the data statement, the links to public data, the email waiting for you, every email sent and received, who was contacted and where their address was found, the files that came in with the data checker's verdict and every decision the agents made"],
+      ["Something missing", "When the data has arrived but a part is missing, write what it is under \"Is something missing?\" and press Ask for the missing part. The agents write to the author for exactly that and follow up as usual. Not possible after an author said no"],
     ],
   },
   emails: {

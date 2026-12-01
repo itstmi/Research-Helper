@@ -762,6 +762,7 @@ async function paperPage(id) {
     group(c) === "request" ? stepTracker(c.step) : null,
     waiting ? approvePanel(c.review_id, c.id, waiting) : null,
     c.state === "waiting_researcher" ? needsYouPanel(data) : null,
+    askMorePanel(data),
     el("div", { class: "detail" },
       el("section", { class: "thread", "aria-label": "Correspondence" }, el("h2", {}, "Correspondence"),
         data.messages.length ? data.messages.map(letter) : el("p", { class: "muted" }, {
@@ -857,6 +858,31 @@ function needsYouPanel(data) {
     el("div", { class: "row actions" }, send,
       el("button", { type: "button", class: "quiet", onclick: (e) => act(e.target, { action: "done", note: "Answered the author myself" }) }, "I answered them myself"),
       el("button", { type: "button", class: "quiet", onclick: (e) => act(e.target, { action: "close", note: "Closed by the researcher" }) }, "Close this request")),
+    result);
+}
+
+// A settled paper whose data has arrived: the researcher can still name a missing part, and the agents ask for it.
+function askMorePanel(data) {
+  const c = data.case;
+  const refused = data.messages.some((m) => m.direction === "in" && m.label === "refused")
+    || data.contacts.some((p) => p.status === "refused");
+  if (!["data_received", "closed"].includes(c.state) || !data.files.length || refused) return null;
+  const result = el("p", { class: "approve-result", role: "status" });
+  const note = el("textarea", { rows: 2, maxlength: 500, placeholder: "For example: the placebo group is missing, or the 6 month follow-up" });
+  const ask = el("button", { type: "button", class: "quiet", onclick: async (e) => {
+    if (note.value.trim().length < 5) { result.textContent = "Write what is missing first."; return; }
+    e.target.disabled = true;
+    try {
+      await api(`/api/cases/${c.id}/ask_more`, { method: "POST", body: { note: note.value.trim() } });
+      result.textContent = "Done. The agents will write to the author for it.";
+      setTimeout(() => { if (location.hash === `#/papers/${c.id}`) route(); }, 1500);
+    } catch (error) { result.textContent = error.message; e.target.disabled = false; }
+  } }, "Ask for the missing part");
+  return el("section", { class: "panel ask-more no-print" },
+    el("h2", {}, "Is something missing?"),
+    el("p", { class: "muted small" }, "If the files do not hold everything you need, say what is missing. The agents write to the author for exactly that and follow up as usual. Emails keep your approval setting for this review."),
+    el("label", {}, "What is missing", note),
+    el("div", { class: "row actions" }, ask),
     result);
 }
 

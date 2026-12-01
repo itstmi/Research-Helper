@@ -302,3 +302,27 @@ def test_dois_are_found_however_they_are_pasted(api):
     assert dois == ["10.12669/pjms.41.4.11718", "10.1000/abc", "10.1000/xyz", "10.5555/sandbox.001",
                     "10.1186/s12874-020-00964-6", "10.1002/sim.1234"]
     assert bad == ["not a doi"]
+
+
+def test_the_researcher_can_ask_for_the_missing_part(client, api):
+    from research_helper.files import store_file
+    signup(client, "more@uni.edu.pk")
+    review_id = client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "papers": 2}).json()["id"]
+    me = client.get("/api/me").json()["researcher"]
+    space = api.sandbox_for(me["id"])
+    first, second = space.db.list_cases(review_id, me["id"])[:2]
+    url = f"/api/cases/{first['id']}/ask_more?mode=sandbox"
+    note = {"note": "The placebo group is missing"}
+    assert client.post(url, json=note).status_code == 400  # no data has arrived yet
+    store_file(space.db, space.files_dir, first["id"], "data.csv", "id,arm\n1,zinc\n")
+    space.db.update_case(first["id"], state="closed", step="closed", next_wake_at=None)
+    space.db.add_message(first["id"], "out", "Dear author", status="sent", kind="reminder")
+    assert client.post(url, json=note).status_code == 200
+    case = space.db.get_case(first["id"])
+    assert (case["state"], case["step"]) == ("working", "reminder") and case["next_wake_at"]
+    assert space.db.get_setting(f"case_{first['id']}_ask_more") == "The placebo group is missing"
+    # After an author said no, nobody on the paper is asked again.
+    store_file(space.db, space.files_dir, second["id"], "data.csv", "id,arm\n1,zinc\n")
+    space.db.update_case(second["id"], state="data_received")
+    space.db.add_message(second["id"], "in", "From: a@example.org\n\nNo more.", status="labelled", label="refused")
+    assert client.post(f"/api/cases/{second['id']}/ask_more?mode=sandbox", json=note).status_code == 400

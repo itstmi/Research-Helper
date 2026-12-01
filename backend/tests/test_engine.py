@@ -222,3 +222,30 @@ def test_a_run_without_a_decision_retries_once_then_goes_to_the_researcher(tmp_p
     assert db.get_case(case)["state"] == "waiting_researcher"
     actions = [e["action"] for e in db.list_events(case_id=case)]
     assert "retry_later" in actions and "needs_you" in actions
+
+
+def test_the_researchers_missing_part_is_the_reason_until_the_agents_act(tmp_path):
+    db = Database(tmp_path / "more.db")
+    researcher = db.add_researcher("more@uni.edu.pk", "More")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/more")
+    db.update_case(case, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+    db.set_setting(f"case_{case}_ask_more", "the placebo group is missing")
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.case_locks = db, NoMail(), {}
+    reasons = []
+
+    async def acting_wake(case_id, reason):
+        reasons.append(reason)
+        later = (db.now() + __import__("datetime").timedelta(days=14)).isoformat(timespec="seconds")
+        db.update_case(case_id, state="waiting_reply", next_wake_at=later)
+
+    engine.wake = acting_wake
+
+    async def go():
+        Engine.slots = asyncio.Semaphore(4)
+        await engine.tick()
+
+    asyncio.run(go())
+    assert reasons == ["the researcher says part of the data is still missing: the placebo group is missing"]
+    assert not db.get_setting(f"case_{case}_ask_more")

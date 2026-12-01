@@ -41,6 +41,7 @@ SESSION_HOURS = 12
 TURNSTILE_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
 DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/\S+")
+STEP_ORDER = ["request", "reminder", "coauthor", "editor"]
 
 
 def clean_dois(lines):
@@ -519,6 +520,39 @@ class Answer(BaseModel):
     note: str = Field(default="", max_length=4000)
     file_name: str | None = Field(default=None, max_length=200)
     file_b64: str | None = Field(default=None, max_length=RESEARCHER_MAX_BYTES * 4 // 3 + 8)
+
+
+class AskMore(BaseModel):
+    note: str = Field(min_length=5, max_length=500)
+
+
+@app.post("/api/cases/{case_id}/ask_more")
+async def ask_more(case_id: int, data: AskMore, space=Depends(workspace), researcher=Depends(current_researcher)):
+    """The researcher finds part of the data missing after the paper was settled. The agents ask the author for it
+    and follow up as usual; the emails keep the review's approval setting."""
+    db = space.db
+    case = db.get_case_for_researcher(case_id, researcher["id"])
+    if not case:
+        raise HTTPException(404, "Case not found")
+    if case["state"] not in ("data_received", "closed") or not db.list_files(case_id):
+        raise HTTPException(400, "Only a paper whose data has arrived can be asked again")
+    messages = db.list_messages(case_id)
+    if any(m["direction"] == "in" and m["label"] == "refused" for m in messages) or \
+            any(c["status"] == "refused" for c in db.list_contacts(case_id)):
+        raise HTTPException(400, "An author of this paper said no, so nobody on it is written to again")
+    if space.lock.locked():
+        raise HTTPException(409, "The agents are working right now. Try again in a minute.")
+    note = " ".join(data.note.split())
+    step = case["step"]
+    if step == "closed":
+        # Back to the last step that was really taken, so the follow-ups after it can still happen.
+        taken = [m["kind"] for m in messages if m["direction"] == "out" and m["status"] == "sent"]
+        step = max((k for k in taken if k in STEP_ORDER), key=STEP_ORDER.index, default="request")
+    db.update_case(case_id, state="working", step=step, next_wake_at=db.now().isoformat(timespec="seconds"))
+    db.set_setting(f"case_{case_id}_ask_more", note)
+    db.log_event("researcher", "asked_for_more", {"note": note}, case_id=case_id)
+    asyncio.create_task(space.tick())
+    return {"ok": True}
 
 
 @app.post("/api/cases/{case_id}/answer")

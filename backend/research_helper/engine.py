@@ -90,6 +90,9 @@ class Engine:
 
     def _reason(self, case):
         """Why a due case is woken, in plain words for the researcher and for the orchestrator."""
+        asked = self.db.get_setting(f"case_{case['id']}_ask_more")
+        if asked:
+            return f"the researcher says part of the data is still missing: {asked}"
         if case["state"] in ("new", "working") and not any(m["direction"] == "out" for m in self.db.list_messages(case["id"])):
             return "a new paper to read"
         last = [m for m in self.db.list_messages(case["id"]) if m["direction"] == "out" and m["status"] == "sent"]
@@ -160,6 +163,8 @@ class Engine:
         if case["state"] in ("closed", "data_received", "waiting_researcher") or not case["next_wake_at"] \
                 or case["next_wake_at"] > now or case["next_wake_at"] != before["next_wake_at"]:
             self.db.set_setting(f"case_{case_id}_stalls", "0")
+            # The researcher's request for the missing part has been acted on.
+            self.db.set_setting(f"case_{case_id}_ask_more", "")
             return
         stalls = int(self.db.get_setting(f"case_{case_id}_stalls", "0") or 0) + 1
         self.db.set_setting(f"case_{case_id}_stalls", str(stalls))
