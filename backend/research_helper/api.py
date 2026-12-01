@@ -403,8 +403,15 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
             raise HTTPException(400, f"Check these DOIs: {', '.join(bad) or 'none given'}")
         papers = [(d, None) for d in dois]
     if space.sandbox:
-        # Every sandbox review starts on today's real date and time; the clock only moves when the researcher asks.
-        space.db.set_setting("clock_offset_hours", 0)
+        # A sandbox review starts on today's real date and time; the clock only moves when the researcher asks.
+        # The clock is shared by the researcher's sandbox reviews, so it is only reset when no other review
+        # still has agents' work going (a paper waiting only for the researcher does not count); otherwise their
+        # dates would jump backwards.
+        busy = [r for r in space.db.list_reviews(researcher["id"])
+                if any(c["state"] not in ("closed", "data_received", "waiting_researcher")
+                       for c in space.db.list_cases(r["id"], researcher["id"]))]
+        if not busy:
+            space.db.set_setting("clock_offset_hours", 0)
     review_id = space.db.add_review(
         researcher["id"], data.title, prospero_id=data.prospero_id, input_kind=data.input_kind,
         topic=data.topic.strip() if data.input_kind == "topic" else None,
@@ -485,6 +492,11 @@ async def answer(case_id: int, data: Answer, space=Depends(workspace), researche
                      case_id=case_id)
         return {"ok": True}
 
+    messages = db.list_messages(case_id)
+    if any(m["direction"] == "in" and m["label"] == "refused" for m in messages) or \
+            any(c["status"] == "refused" for c in db.list_contacts(case_id)):
+        raise HTTPException(400, "An author of this paper said no, so nobody on it is written to again. "
+                                 "Close the request instead.")
     to = _reply_contact(db, case_id)
     if not to:
         raise HTTPException(400, "There is no working address for this author. Close the request or answer them yourself.")
@@ -568,12 +580,13 @@ async def approve(review_id: int, data: Approve | None = None, space=Depends(wor
         raise HTTPException(400, "Connect your Gmail on the Account page first. Your emails stay saved here.")
     try:
         # Sending talks to Google, so it runs off the event loop.
-        sent = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"],
-                                       data.message_ids if data else None)
+        outcome = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"],
+                                          data.message_ids if data else None)
     except RuntimeError as error:
         raise HTTPException(502, f"Gmail did not send the email: {error}. It is still saved here.")
     asyncio.create_task(space.tick())
-    return {"sent": len(sent)}
+    return {"sent": len(outcome["sent"]), "blocked": len(outcome["blocked"]), "held": outcome["held"],
+            "daily_limit": DAILY_EMAIL_LIMIT}
 
 
 @app.post("/api/reviews/{review_id}/advance")

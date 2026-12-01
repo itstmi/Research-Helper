@@ -119,6 +119,12 @@ export function describe(event, titles = {}) {
       return { ...base, icon: "✅", text: "You answered the author yourself. The agents wait for their reply.", why: d.note };
     case "closed_by_researcher":
       return { ...base, icon: "🛑", text: "You closed this request.", why: d.note };
+    case "needs_you":
+      return { ...base, icon: "🙋", text: `${paperName(event, titles)} now waits for you.`, why: d.why };
+    case "retry_later":
+      return { ...base, icon: "🔁", text: `The agents stopped without a decision on ${paperName(event, titles)}.`, why: d.reason };
+    case "file_skipped":
+      return { ...base, icon: "⚠️", text: `A file in the reply was not kept: ${d.name}.`, why: d.reason };
     default:
       return { ...base, icon: "•", text: event.action.replaceAll("_", " ") };
   }
@@ -128,4 +134,5 @@ export function describe(event, titles = {}) {
 export const RECENT_ACTIONS = new Set([
   "paper_added", "search_finished", "data_route", "reply_received", "contact_saved", "awaiting_approval", "email_sent",
   "reply_labelled", "data_checked", "approved_email", "decision", "answered_author", "handled_myself", "closed_by_researcher",
+  "needs_you", "retry_later", "email_blocked",
 ]);

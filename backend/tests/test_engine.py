@@ -188,3 +188,37 @@ def test_runs_keep_a_trace_with_input_steps_and_time(tmp_path):
     assert len(runs) == 1 and runs[0]["input"] == "Case id 1" and runs[0]["seconds"] is not None
     assert [s["kind"] for s in runs[0]["steps"]] == ["thinking", "tool_call"]
     assert trace.CURRENT.get() is None
+
+
+def test_a_run_without_a_decision_retries_once_then_goes_to_the_researcher(tmp_path):
+    db = Database(tmp_path / "stall.db")
+    researcher = db.add_researcher("st@uni.edu.pk", "St")
+    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    case = db.add_case(review, "10.1/stall")
+    db.update_case(case, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+
+    class Mail(NoMail):
+        def notify(self, *args):
+            pass
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.case_locks = db, Mail(), {}
+    runs = []
+
+    async def silent_wake(case_id, reason):
+        runs.append(case_id)  # the agent ends without set_next_step
+
+    engine.wake = silent_wake
+
+    async def go():
+        Engine.slots = asyncio.Semaphore(4)
+        await engine.tick()
+        await engine.tick()  # not due again for an hour, so nothing runs
+        db.skip_time(2)
+        await engine.tick()
+
+    asyncio.run(go())
+    assert runs == [case, case]
+    assert db.get_case(case)["state"] == "waiting_researcher"
+    actions = [e["action"] for e in db.list_events(case_id=case)]
+    assert "retry_later" in actions and "needs_you" in actions

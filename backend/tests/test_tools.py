@@ -7,7 +7,7 @@ from research_helper.tools import Context, approve_review, build_tools
 GOOD_BODY = (
     "Dear Dr Rahman, I am preparing the systematic review 'Vitamin D in TB' (PROSPERO CRD42026000001) "
     "at Aga Khan University, ORCID 0000-0001-2345-6789. Could you share the anonymised participant data? "
-    "If you prefer not to be contacted, reply 'no' and we will not contact you again."
+    "If you prefer not to be contacted, reply 'no' and we will not contact you again. Ayesha"
 )
 
 
@@ -258,12 +258,14 @@ def test_threaded_tools_keep_name_signature_and_result(tools):
 
 def test_approve_one_email_sends_only_that_one(tmp_path):
     db = Database(tmp_path / "one.db")
-    researcher = db.add_researcher("o@uni.edu.pk", "O", orcid="0000-0002-1825-0097", institution="AKU")
-    review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
+    researcher = db.add_researcher("o@uni.edu.pk", "O", orcid="0000-0001-2345-6789", institution="Aga Khan University")
+    review = db.add_review(researcher, "Vitamin D in TB", prospero_id="CRD42026000001")
     ids = []
     for n in range(2):
         case = db.add_case(review, f"10.1/{n}")
-        ids.append(db.add_message(case, "out", "Body", status="awaiting_approval", subject="S", kind="request"))
+        contact = db.add_contact(case, f"a{n}@example.org", "corresponding", "paper", "a@example.org", verified=True)
+        ids.append(db.add_message(case, "out", GOOD_BODY, status="awaiting_approval", subject="S", kind="request",
+                                  contact_id=contact))
         db.set_setting(f"pending_to_{ids[-1]}", f"a{n}@example.org")
 
     class Mail:
@@ -273,9 +275,9 @@ def test_approve_one_email_sends_only_that_one(tmp_path):
             db.update_message(message_id, status="sent")
 
     mail = Mail()
-    assert approve_review(db, mail, researcher, review, [ids[0]]) == [ids[0]]
+    assert approve_review(db, mail, researcher, review, [ids[0]])["sent"] == [ids[0]]
     assert mail.sent == [ids[0]] and db.get_setting(f"review_{review}_approved") is None
-    assert approve_review(db, mail, researcher, review) == [ids[1]]
+    assert approve_review(db, mail, researcher, review)["sent"] == [ids[1]]
     assert db.get_setting(f"review_{review}_approved") == "yes"
 
 
@@ -401,3 +403,128 @@ def test_snippets_never_cut_a_word():
     text = "Correspondence to Professor Bilal Ahmed, Department of Medicine, bilal@uni.edu.pk, Lahore Pakistan today"
     snippet = email_snippets(text, width=30)[0]
     assert snippet.split()[0] in text.split() and snippet.split()[-1] in text.split()
+
+
+def _sandbox_tools(tmp_path, doi):
+    db = Database(tmp_path / "x.db")
+    researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789",
+                                   institution="Aga Khan University")
+    review = db.add_review(researcher, "Vitamin D in TB", prospero_id="CRD42026000001")
+    case = db.add_case(review, doi)
+    mail = SandboxMail(db, tmp_path / "files")
+    t = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
+    return db, mail, t, case, researcher
+
+
+def test_editor_rules_hold_whatever_kind_is_used(tmp_path):
+    db, mail, t, case, researcher = _sandbox_tools(tmp_path, "10.5555/sandbox.005")
+    _sent_request(db, mail, t, case, researcher, "nadia.hussain@example.org", "Nadia Hussain")
+    assert t["record_contact"](case, "editor.maternal@example.org", "editor", "Editorial office", "journal")["ok"]
+    for kind in ("coauthor", "request", "reminder"):
+        problems = t["send_email"](case, "editor.maternal@example.org", kind, "Data", GOOD_BODY)["problems"]
+        assert any("data policy" in p for p in problems) and any("kind editor" in p for p in problems)
+
+
+def test_only_one_coauthor_unless_the_first_bounced(tools):
+    db, mail, t, case, researcher = tools
+    _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
+    t["record_contact"](case, "imran.qureshi@example.org", "coauthor", "Imran Qureshi", "paper")
+    assert t["send_email"](case, "imran.qureshi@example.org", "coauthor", "Data request", GOOD_BODY)["status"] == "sent"
+    second = db.add_contact(case, "third.author@example.org", "coauthor", "paper", "third.author@example.org",
+                            verified=True)
+    blocked = t["send_email"](case, "third.author@example.org", "coauthor", "Data request", GOOD_BODY)
+    assert any("Only one co-author" in p for p in blocked["problems"])
+    # The first co-author's address bounced, so another one may be asked.
+    db.set_contact_status(db.list_contacts(case)[1]["id"], "bounced")
+    assert second and t["send_email"](case, "third.author@example.org", "coauthor", "Data request", GOOD_BODY)["status"] == "sent"
+
+
+def test_a_reply_needs_a_labelled_message(tools):
+    db, mail, t, case, researcher = tools
+    _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
+    incoming = db.add_message(case, "in", "From: ayesha.rahman@example.org\n\nWhich variables?", status="received")
+    unread = t["send_email"](case, "ayesha.rahman@example.org", "reply", "Re", GOOD_BODY)
+    assert any("Label new messages first" in p for p in unread["problems"])
+    t["label_reply"](case, incoming, "other", 0.9, "Asks which variables")
+    assert t["send_email"](case, "ayesha.rahman@example.org", "reply", "Re", GOOD_BODY)["status"] == "sent"
+
+
+def test_approving_later_checks_every_rule_again(tools):
+    db, mail, t, case, researcher = tools
+    t["record_contact"](case, "ayesha.rahman@example.org", "corresponding", "Ayesha Rahman", "paper")
+    waiting = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)["message_id"]
+    # Before the researcher approves, the author is known to have said no (for example from an earlier thread).
+    db.set_contact_status(db.list_contacts(case)[0]["id"], "refused")
+    outcome = approve_review(db, mail, researcher, db.get_case(case)["review_id"])
+    assert outcome["sent"] == [] and outcome["blocked"] == [waiting]
+    assert db.get_message(waiting)["status"] == "blocked"
+    assert any(e["action"] == "email_blocked" for e in db.list_events(case_id=case))
+
+
+def test_a_bounce_from_a_named_sender_closes_that_address(tools):
+    db, mail, t, case, researcher = tools
+    _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
+    t["record_contact"](case, "imran.qureshi@example.org", "coauthor", "Imran Qureshi", "paper")
+    t["send_email"](case, "imran.qureshi@example.org", "coauthor", "Data request", GOOD_BODY)
+    # Live Gmail writes the display name first. The no comes from Ayesha, not from the last address written to.
+    no = db.add_message(case, "in", "From: Ayesha Rahman <Ayesha.Rahman@example.org>\n\nNo thank you.", status="received")
+    t["label_reply"](case, no, "refused", 0.95, "Said no")
+    statuses = {c["email"]: c["status"] for c in db.list_contacts(case)}
+    assert statuses == {"ayesha.rahman@example.org": "refused", "imran.qureshi@example.org": "active"}
+
+
+def test_an_unsure_label_hands_the_paper_to_the_researcher_in_code(tools):
+    db, mail, t, case, researcher = tools
+    _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
+    odd = db.add_message(case, "in", "From: ayesha.rahman@example.org\n\nMaybe later, see attached?", status="received")
+    result = t["label_reply"](case, odd, "other", 0.4, "Unclear answer about later")
+    assert result["sent_to_researcher"] and db.get_case(case)["state"] == "waiting_researcher"
+    assert any(e["action"] == "needs_you" for e in db.list_events(case_id=case))
+    assert "error" in t["set_next_step"](case, "request", "waiting_reply", 336, "Wait", "x")
+    assert t["set_next_step"](case, "request", "waiting_researcher", 0, "The researcher decides", "x")["ok"]
+    bounce = db.add_message(case, "in", "From: mailer-daemon@example.org\n\nUndeliverable", status="received")
+    assert not t["label_reply"](case, bounce, "bounce", 0.5, "Bounce")["sent_to_researcher"]
+
+
+def test_data_files_of_every_accepted_kind_are_described(tmp_path):
+    import io
+    import json
+    import zipfile
+    from research_helper.files import describe_table
+
+    def xlsx(rows):
+        cells = "".join(
+            f'<row r="{r + 1}">' + "".join(f'<c r="{chr(65 + c)}{r + 1}" t="inlineStr"><is><t>{v}</t></is></c>'
+                                           for c, v in enumerate(row)) + "</row>" for r, row in enumerate(rows))
+        ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+        rel = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as book:
+            book.writestr("xl/workbook.xml", f'<workbook {ns} {rel}><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>')
+            book.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                          '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>')
+            book.writestr("xl/worksheets/sheet1.xml", f"<worksheet {ns}><sheetData>{cells}</sheetData></worksheet>")
+        return buffer.getvalue()
+
+    rows = [["id", "arm"], ["1", "placebo"], ["2", "zinc"]]
+    (tmp_path / "d.xlsx").write_bytes(xlsx(rows))
+    sheet = describe_table(tmp_path / "d.xlsx")
+    assert sheet["columns"] == ["id", "arm"] and sheet["row_count"] == 2 and sheet["sheet"] == "Data"
+
+    (tmp_path / "d.json").write_text(json.dumps({"records": [{"id": 1, "arm": "placebo"}, {"id": 2}]}))
+    assert describe_table(tmp_path / "d.json")["empty_cells"] == {"id": 0, "arm": 1}
+
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("data/d.csv", "id,arm\n1,placebo\n")
+        archive.writestr("readme.txt", "Column arm is the trial group.")
+        archive.writestr("old.sav", b"\x00\x01")
+    (tmp_path / "d.zip").write_bytes(buffer.getvalue())
+    inside = describe_table(tmp_path / "d.zip")
+    assert inside["file_count"] == 3 and inside["read"]["data/d.csv"]["row_count"] == 1
+    assert "text" in inside["read"]["readme.txt"] and "unreadable" in inside["read"]["old.sav"]
+
+    (tmp_path / "d.dta").write_bytes(b"\x00")
+    assert "unreadable" in describe_table(tmp_path / "d.dta")
+    (tmp_path / "bad.xlsx").write_bytes(b"not a zip")
+    assert "unreadable" in describe_table(tmp_path / "bad.xlsx")

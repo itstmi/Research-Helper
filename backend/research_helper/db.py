@@ -194,6 +194,11 @@ CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
 
 
 # Columns added after the first release. Older database files get them on start.
+# Settings stored per row id. Kept in one place so a reused id and a deleted account clear the same keys.
+REVIEW_KEYS = ("review_{}_approved", "search_seen_{}", "search_count_{}")
+CASE_KEYS = ("case_{}_allowed", "case_{}_policy", "case_{}_stalls")
+MESSAGE_KEYS = ("pending_to_{}",)
+
 ADDED_COLUMNS = [
     # How the researcher gave the papers: a topic, a list of DOIs, or DOIs already marked "upon request".
     ("reviews", "input_kind", "TEXT NOT NULL DEFAULT 'dois'"),
@@ -357,7 +362,14 @@ class Database:
                 "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (researcher_id, title, prospero_id, input_kind, topic, paper_target, search_state, self._stamp()),
             )
+            self._clear_stale(conn, cur.lastrowid, REVIEW_KEYS)
             return cur.lastrowid
+
+    @staticmethod
+    def _clear_stale(conn, new_id, patterns):
+        """SQLite may give a new row the id of a deleted one. Settings kept by id must not carry over to it
+        (a new review must never start already approved)."""
+        conn.executemany("DELETE FROM settings WHERE key = ?", [(p.format(new_id),) for p in patterns])
 
     def get_review_by_id(self, review_id):
         with self.connect() as conn:
@@ -392,6 +404,7 @@ class Database:
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (review_id, doi.strip().lower(), title, statement, origin, stamp, stamp),
             )
+            self._clear_stale(conn, cur.lastrowid, CASE_KEYS)
             return cur.lastrowid
 
     def get_case(self, case_id):
@@ -500,6 +513,7 @@ class Database:
                 "external_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (case_id, contact_id, direction, kind, subject, body, label, status, external_id, self._stamp()),
             )
+            self._clear_stale(conn, cur.lastrowid, MESSAGE_KEYS)
             return cur.lastrowid
 
     def set_message_contact(self, message_id, contact_id):
@@ -667,7 +681,7 @@ class Database:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT t.* FROM gmail_threads t JOIN cases c ON c.id = t.case_id "
-                "WHERE c.state NOT IN ('closed', 'data_received')"
+                "WHERE c.state != 'closed'"
             ).fetchall()
         return [dict(r) for r in rows]
 
@@ -708,34 +722,28 @@ class Database:
 
     def delete_researcher(self, researcher_id):
         """Remove a researcher and everything that belongs to them from this database.
-        Returns the paths of their stored files so the caller can delete them from disk."""
-        def ids(conn, sql, params):
-            return [row[0] for row in conn.execute(sql, params)]
-
-        def marks(values):
-            return ",".join("?" * len(values)) or "NULL"
-
+        Returns the paths of their stored files so the caller can delete them from disk.
+        Rows are picked with subqueries, so even a very large account is deleted in one go."""
+        reviews = "SELECT id FROM reviews WHERE researcher_id = :r"
+        cases = f"SELECT id FROM cases WHERE review_id IN ({reviews})"
+        runs = f"SELECT id FROM runs WHERE case_id IN ({cases}) OR review_id IN ({reviews})"
+        arg = {"r": researcher_id}
         with self.connect() as conn:
             person = conn.execute("SELECT email FROM researchers WHERE id = ?", (researcher_id,)).fetchone()
             account = conn.execute("SELECT email FROM gmail_accounts WHERE researcher_id = ?", (researcher_id,)).fetchone()
-            reviews = ids(conn, "SELECT id FROM reviews WHERE researcher_id = ?", (researcher_id,))
-            cases = ids(conn, f"SELECT id FROM cases WHERE review_id IN ({marks(reviews)})", reviews)
-            messages = ids(conn, f"SELECT id FROM messages WHERE case_id IN ({marks(cases)})", cases)
-            paths = ids(conn, f"SELECT path FROM files WHERE case_id IN ({marks(cases)})", cases)
-            runs = ids(conn, f"SELECT id FROM runs WHERE case_id IN ({marks(cases)}) OR review_id IN ({marks(reviews)})",
-                       cases + reviews)
+            paths = [row[0] for row in conn.execute(f"SELECT path FROM files WHERE case_id IN ({cases})", arg)]
+            keys = [p.format(row[0]) for row in conn.execute(reviews, arg) for p in REVIEW_KEYS]
+            keys += [p.format(row[0]) for row in conn.execute(cases, arg) for p in CASE_KEYS]
+            keys += [p.format(row[0]) for row in conn.execute(
+                f"SELECT id FROM messages WHERE case_id IN ({cases})", arg) for p in MESSAGE_KEYS]
             # Children first, so every foreign key is satisfied.
-            conn.execute(f"DELETE FROM run_steps WHERE run_id IN ({marks(runs)})", runs)
-            conn.execute(f"DELETE FROM runs WHERE id IN ({marks(runs)})", runs)
-            conn.execute(f"DELETE FROM events WHERE case_id IN ({marks(cases)}) OR review_id IN ({marks(reviews)})",
-                         cases + reviews)
+            conn.execute(f"DELETE FROM run_steps WHERE run_id IN ({runs})", arg)
+            conn.execute(f"DELETE FROM runs WHERE id IN ({runs})", arg)
+            conn.execute(f"DELETE FROM events WHERE case_id IN ({cases}) OR review_id IN ({reviews})", arg)
             for table in ("sandbox_queue", "files", "messages", "contacts", "data_links", "case_sources", "gmail_threads"):
-                conn.execute(f"DELETE FROM {table} WHERE case_id IN ({marks(cases)})", cases)
-            conn.execute(f"DELETE FROM cases WHERE id IN ({marks(cases)})", cases)
-            conn.execute(f"DELETE FROM reviews WHERE id IN ({marks(reviews)})", reviews)
-            keys = ([f"review_{r}_approved" for r in reviews] + [f"search_seen_{r}" for r in reviews]
-                    + [f"search_count_{r}" for r in reviews] + [f"case_{c}_allowed" for c in cases]
-                    + [f"case_{c}_policy" for c in cases] + [f"pending_to_{m}" for m in messages])
+                conn.execute(f"DELETE FROM {table} WHERE case_id IN ({cases})", arg)
+            conn.execute(f"DELETE FROM cases WHERE id IN ({cases})", arg)
+            conn.execute(f"DELETE FROM reviews WHERE id IN ({reviews})", arg)
             conn.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in keys])
             # Account level log lines that name the person's mailbox.
             for email in {row["email"] for row in (person, account) if row}:
@@ -750,6 +758,12 @@ class Database:
         """Remove every other researcher's records. Used once when the old shared sandbox is split."""
         others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
         with self.connect() as conn:
+            keys = [p.format(row[0]) for row in conn.execute("SELECT id FROM reviews WHERE researcher_id != ?",
+                                                             (researcher_id,)) for p in REVIEW_KEYS]
+            keys += [p.format(row[0]) for row in conn.execute(others, (researcher_id,)) for p in CASE_KEYS]
+            keys += [p.format(row[0]) for row in conn.execute(
+                f"SELECT id FROM messages WHERE case_id IN ({others})", (researcher_id,)) for p in MESSAGE_KEYS]
+            conn.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in keys])
             conn.execute(f"DELETE FROM run_steps WHERE run_id IN (SELECT id FROM runs WHERE case_id IN ({others}))", (researcher_id,))
             for table in ("events", "sandbox_queue", "files", "messages", "contacts", "data_links", "case_sources", "runs"):
                 conn.execute(f"DELETE FROM {table} WHERE case_id IN ({others})", (researcher_id,))

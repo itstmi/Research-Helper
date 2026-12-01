@@ -176,3 +176,31 @@ def test_delete_researcher_removes_everything_of_theirs_and_nothing_else(tmp_pat
         assert counts[table] == 1, table
     assert counts["events"] == 2 and len(settings) == 2
     assert db.get_researcher(kept) and db.get_researcher(gone) is None
+
+
+def test_a_reused_id_never_inherits_old_settings(tmp_path):
+    db = Database(tmp_path / "reuse.db")
+    researcher = db.add_researcher("re@uni.edu.pk", "Re")
+    review = db.add_review(researcher, "Old")
+    case = db.add_case(review, "10.1/old")
+    db.set_setting(f"review_{review}_approved", "yes")
+    db.set_setting(f"case_{case}_policy", "{}")
+    with db.connect() as conn:
+        conn.execute("DELETE FROM cases WHERE id = ?", (case,))
+        conn.execute("DELETE FROM reviews WHERE id = ?", (review,))
+    again = db.add_review(researcher, "New")
+    assert again == review and db.get_setting(f"review_{again}_approved") is None
+    assert db.get_setting(f"case_{db.add_case(again, '10.1/new')}_policy") is None
+
+
+def test_report_dates_are_pakistan_dates_and_an_editor_reply_is_not_an_investigator_reply(tmp_path):
+    from research_helper.report import local_date, prisma_report
+    assert local_date("2026-12-01T20:30:00+00:00") == "2026-12-02"
+    db = Database(tmp_path / "rep.db")
+    researcher = db.add_researcher("rp@uni.edu.pk", "Rp")
+    review = db.add_review(researcher, "R")
+    case = db.add_case(review, "10.1/ed")
+    db.add_message(case, "out", "x", status="sent", kind="request")
+    db.add_message(case, "in", "From: editor@j.org\n\nWe will look into it.", status="labelled", label="editor_reply")
+    totals = prisma_report(db, review, researcher)["totals"]
+    assert totals["replied"] == 0 and totals["no_response"] == 1

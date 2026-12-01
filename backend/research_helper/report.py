@@ -1,4 +1,16 @@
-"""PRISMA 2020 item 9 summary, built only from the database. No model writes any part of it."""
+"""PRISMA 2020 item 9 summary. The counts, dates and outcomes come only from the database; the note column
+quotes the agents' own one-line summary of a reply or of the data check, and says so."""
+from datetime import datetime, timedelta, timezone
+
+from research_helper import config
+
+
+def local_date(stamp):
+    """A stored UTC time as a date in the researcher's time zone."""
+    moment = datetime.fromisoformat(stamp)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return (moment + timedelta(hours=config.REPORT_UTC_OFFSET_HOURS)).date().isoformat()
 
 
 def prisma_report(db, review_id, researcher_id):
@@ -13,7 +25,8 @@ def prisma_report(db, review_id, researcher_id):
     totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "requested": 0, "replied": 0,
               "no_response": 0, "data_received": 0, "partial": 0, "refused": 0, "needs_researcher": 0,
               "other_reply": 0}
-    substantive = lambda label: label not in ("bounce", "out_of_office")
+    # An investigator's reply: not a delivery failure, an out of office note, or the journal editor answering.
+    substantive = lambda label: label not in ("bounce", "out_of_office", "editor_reply")
 
     for case in cases:
         messages = db.list_messages(case["id"])
@@ -40,7 +53,7 @@ def prisma_report(db, review_id, researcher_id):
                 outcome = "not contacted yet"
         else:
             totals["requested"] += 1
-            replied = bool(files) or any(substantive(l) for l in labels) or case["state"] == "waiting_researcher"
+            replied = bool(files) or any(substantive(l) for l in labels)
             if not replied:
                 outcome = "no response yet" if case["state"] != "closed" else "no response"
                 totals["no_response"] += 1
@@ -59,7 +72,7 @@ def prisma_report(db, review_id, researcher_id):
                     totals["refused"] += 1
                     note = next((r.get("summary", "") for r in reversed(replies) if r.get("label") == "refused"), "")
                 elif case["state"] == "waiting_researcher":
-                    outcome = "waiting for researcher (agreement or protocol requested)"
+                    outcome = "waiting for the review team (an agreement, a protocol or a decision is needed)"
                     totals["needs_researcher"] += 1
                 else:
                     outcome = "replied, no decision yet"
@@ -70,7 +83,7 @@ def prisma_report(db, review_id, researcher_id):
             "doi": case["doi"],
             "title": case["title"],
             "contacts": [f"{c['role']}: {c['email']}" for c in contacts],
-            "emails_sent": [{"kind": m["kind"], "date": m["created_at"][:10]} for m in sent],
+            "emails_sent": [{"kind": m["kind"], "date": local_date(m["created_at"])} for m in sent],
             "reply_labels": labels,
             "files": [{"name": f["filename"], "sha256": f["sha256"], "size": f["size"]} for f in files],
             "data_links": links,
@@ -78,6 +91,7 @@ def prisma_report(db, review_id, researcher_id):
             "fulltext_url": case["fulltext_url"],
             "outcome": outcome,
             "note": note,
+            "note_by": "agent summary" if note else "",
         })
 
     text = (
@@ -91,11 +105,11 @@ def prisma_report(db, review_id, researcher_id):
         f"the data arrived, the missing part was requested once more unless the investigators gave a reason. "
         f"Investigators replied for {totals['replied']} studies. Complete data were received for "
         f"{totals['data_received']} studies and partial data for {totals['partial']}. "
-        f"{totals['refused']} requests were declined, {totals['needs_researcher']} required a data use agreement "
-        f"or protocol, {totals['other_reply']} replied without a decision yet, and {totals['no_response']} "
+        f"{totals['refused']} requests were declined, {totals['needs_researcher']} needed action by the review "
+        f"team (a data use agreement, a protocol or a decision), {totals['other_reply']} replied without a decision yet, and {totals['no_response']} "
         f"received no response. "
         f"Received files were stored unchanged with SHA-256 checksums. Correspondence was managed with "
-        f"Research Helper, an AI agent tool; all emails were approved by the review team before the first "
-        f"request and no data were generated or altered by AI."
+        f"Research Helper, an AI agent tool; the review team approved the emails before they were sent, one "
+        f"by one or for the whole review, and no data were generated or altered by AI."
     )
     return {"review": review, "totals": totals, "studies": rows, "methods_text": text}

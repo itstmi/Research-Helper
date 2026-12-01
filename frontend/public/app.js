@@ -410,6 +410,16 @@ function card(n, what, go, href, lit = false) {
     el("span", { class: "n" }, n), el("span", { class: "what" }, what), go ? el("span", { class: "go" }, go) : null);
 }
 
+// A live page that refreshes by itself stops and shows the login page when the sign-in has ended.
+const SIGNED_OUT = Symbol("signed out");
+function signedOut(error) {
+  if (error?.status !== 401) return null;
+  clearTimeout(state.poll);
+  state.me = null;
+  route();
+  return SIGNED_OUT;
+}
+
 function feedLine(e, titles) {
   const d = describe(e, titles);
   return el("div", { class: "line" }, el("span", { class: "icon", "aria-hidden": "true" }, d.icon),
@@ -429,7 +439,12 @@ function sandboxClock(feed, onMoved) {
     onclick: async (e) => {
       e.target.disabled = true;
       try { await api(`/api/reviews/${state.reviewId}/advance`, { method: "POST", body: { to_next: true } }); }
-      catch (error) { status.textContent = error.message; }
+      catch (error) {
+        // Leave the reason on screen for a moment before the page refreshes.
+        status.textContent = error.message;
+        setTimeout(onMoved, 4000);
+        return;
+      }
       onMoved();
     },
   }, next.kind === "due" ? "Run it now" : "Go to next step");
@@ -477,8 +492,8 @@ async function dashboardPage() {
 
   const refresh = async () => {
     clearTimeout(state.poll);
-    const fresh = await dashboardData(review).catch(() => null);
-    if (!still()) return;
+    const fresh = await dashboardData(review).catch(signedOut);
+    if (fresh === SIGNED_OUT || !still()) return;
     if (fresh) fillDashboard(slots, review, fresh, refresh);
     // Keep watching even when the agents look idle: a reply or a search can start work again.
     state.poll = setTimeout(refresh, !fresh || fresh[2].busy ? 4000 : 10000);
@@ -653,8 +668,8 @@ async function papersPage(query) {
   const busy = (d) => d[0].some((c) => group(c) === "reading") || d[1].searching || d[1].busy;
   const refresh = async () => {
     clearTimeout(state.poll);
-    const fresh = await papersData(review).catch(() => null);
-    if (!still()) return;
+    const fresh = await papersData(review).catch(signedOut);
+    if (fresh === SIGNED_OUT || !still()) return;
     if (fresh) {
       state.reviews = await api("/api/reviews").catch(() => state.reviews);
       if (!still()) return;
@@ -673,6 +688,7 @@ function letter(m) {
     el("header", {}, el("span", { class: "kind" }, label),
       m.label ? el("span", { class: "pill" }, LABELS[m.label] || "other reply") : null,
       m.status === "awaiting_approval" ? el("span", { class: "pill lamp" }, "waits for approval") : null,
+      m.status === "blocked" ? el("span", { class: "pill warn" }, "not sent, a rule stopped it") : null,
       el("time", {}, when(m.created_at, true))),
     m.subject ? el("h3", {}, m.subject) : null,
     el("div", { class: "body" }, m.body));
@@ -775,10 +791,13 @@ function needsYouPanel(data) {
     act(e.target, body);
   } }, to ? `Send to ${to.email}` : "No working address");
   const unclear = data.events.filter((e) => e.action === "data_checked").at(-1)?.detail.verdict === "unclear";
+  // Why the code handed the paper over, when it did: an unsure reading of a reply, or agents that stopped.
+  const handed = data.events.filter((e) => e.action === "needs_you").at(-1);
   return el("section", { class: "panel approve-here needs-you" },
     el("h2", {}, "This paper needs you"),
     el("p", {}, unclear
       ? "The data checker could not match the files to what the paper reports. Open the files below and decide: ask the author about them, or close the request if they are fine."
+      : handed ? handed.detail.why
       : "The author asked for something only you can give, like a signed agreement or your review protocol. The agents never sign or send these for you."),
     asked ? el("blockquote", { class: "statement asked" }, asked.body.startsWith("From:") ? asked.body.split("\n\n").slice(1).join("\n\n") : asked.body) : null,
     el("h3", {}, "Answer the author"),
@@ -799,10 +818,14 @@ async function sendApproved(reviewId, ids, button, result, after) {
   button.disabled = true;
   try {
     const r = await api(`/api/reviews/${reviewId}/approve`, { method: "POST", body: ids ? { message_ids: ids } : {} });
-    result.textContent = ids
-      ? `Sent. ${r.sent} ${r.sent === 1 ? "email" : "emails"} went out. The others still wait for you.`
-      : `Approved. ${r.sent} ${r.sent === 1 ? "email" : "emails"} sent. Later emails of this review follow the same rules without asking again.`;
-    setTimeout(after, 1500);
+    const emails = (n) => `${n} ${n === 1 ? "email" : "emails"}`;
+    const parts = [ids
+      ? `Sent. ${emails(r.sent)} went out.${ids.length > r.sent + (r.blocked || 0) + (r.held || 0) ? " The others still wait for you." : ""}`
+      : `Approved. ${emails(r.sent)} sent. Later emails of this review follow the same rules without asking again.`];
+    if (r.blocked) parts.push(`${emails(r.blocked)} not sent, because a rule no longer allows it (for example the author said no or the address bounced). The agents look at those papers again.`);
+    if (r.held) parts.push(`${emails(r.held)} wait for tomorrow: the limit of ${r.daily_limit} emails a day is reached. Approve again tomorrow.`);
+    result.textContent = parts.join(" ");
+    setTimeout(after, r.blocked || r.held ? 6000 : 1500);
   } catch (error) { result.textContent = error.message; button.disabled = false; }
 }
 
@@ -911,7 +934,7 @@ async function reportPage() {
       el("ul", { class: "rules" },
         el("li", {}, "Read the table against the letters on each paper."),
         el("li", {}, "Say in your methods that Research Helper sent the requests."),
-        el("li", {}, "Nothing here was written by the AI. It is counted from the log."))),
+        el("li", {}, "The counts, dates and outcomes come only from the log. The grey note under an outcome is the agents' one-line summary of a reply or of the data check, so read it against the email."))),
   ];
   const csv = el("button", { class: "quiet", type: "button", onclick: () => downloadReport(review, r) }, "Download table (CSV)");
   const print = el("button", { class: "quiet", type: "button", onclick: () => window.print() }, "Print or save as PDF");
@@ -922,7 +945,7 @@ async function reportPage() {
   // Drawn like a PRISMA flow diagram: the main path goes down, those who drop out branch to the right.
   const box = (n, label, href, tone = "") => el("a", { class: `pbox ${tone}`, href }, el("strong", {}, n), el("span", {}, label));
   show(withSide([
-    head("PRISMA item 9", "Built only from the record of requests and replies, never written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
+    head("PRISMA item 9", "Counted from the record of requests and replies, not written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
     review ? el("div", { class: "row actions no-print" }, csv, print) : null,
     el("section", { class: "pflow", "aria-label": "Request outcomes" },
       el("div", { class: "prow" }, box(t.papers, "papers in the review", "#/papers"),
@@ -935,7 +958,7 @@ async function reportPage() {
       el("div", { class: "pbranch" },
         box(t.data_received + t.partial, "sent complete or partial data", "#/papers?show=data_received", "good"),
         box(t.refused, "declined", "#/papers?show=closed"),
-        box(t.needs_researcher, "asked for an agreement or protocol", "#/papers?show=waiting_researcher"),
+        box(t.needs_researcher, "need you (an agreement, a protocol or a decision)", "#/papers?show=waiting_researcher"),
         box(t.other_reply, "replied, no decision yet", "#/papers?show=waiting_reply"))),
     el("section", { class: "paper-letter methods" }, el("h2", {}, "For your methods section"), el("p", {}, r.methods_text), review ? copy : null),
     el("table", { class: "spaced" },
@@ -943,7 +966,7 @@ async function reportPage() {
       el("tbody", {}, r.studies.length ? null : el("tr", {}, el("td", { colspan: 3, class: "muted" }, "No studies yet.")), r.studies.map((s) => el("tr", {},
         el("td", {}, el("a", { href: `#/papers/${s.case_id}` }, s.title || s.doi)),
         el("td", {}, s.emails_sent.map((m) => `${KIND_WORDS[m.kind] || m.kind} ${m.date}`).join(", ") || "none"),
-        el("td", {}, s.outcome, s.note ? el("span", { class: "faint block" }, s.note) : null))))),
+        el("td", {}, s.outcome, s.note ? el("span", { class: "faint block" }, `Agents' note: ${s.note}`) : null))))),
   ], side, "report"));
 }
 
@@ -951,8 +974,12 @@ const KIND_WORDS = { request: "request", reminder: "reminder", coauthor: "co-aut
 
 // The study table as a CSV file the researcher can open in Excel or attach to their review records.
 function downloadReport(review, r) {
-  const cell = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
-  const rows = [["Study", "DOI", "Data route", "Contacts", "Emails sent", "Outcome", "Note", "Files received (SHA-256)", "Public data links"]];
+  // A cell that starts like a formula is kept as text, so opening the file in Excel never runs it.
+  const cell = (v) => {
+    const text = String(v ?? "");
+    return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
+  };
+  const rows = [["Study", "DOI", "Data route", "Contacts", "Emails sent (Pakistan date)", "Outcome", "Agents' note", "Files received (SHA-256)", "Public data links"]];
   for (const s of r.studies) {
     rows.push([s.title || "", s.doi, s.data_route || "", s.contacts.join("; "),
       s.emails_sent.map((m) => `${KIND_WORDS[m.kind] || m.kind} ${m.date}`).join("; "), s.outcome, s.note || "",
@@ -1118,7 +1145,7 @@ function aboutPage() {
       el("div", { class: "panel" },
         el("h2", {}, "What it never does"),
         el("ul", { class: "rules" },
-          el("li", {}, "Never sends an email you have not approved, one by one or all at once"),
+          el("li", {}, "Never sends an email before you approve it. You approve one by one, or once for a whole review; after that the later emails of that review follow the same rules without asking again, and every rule is checked again just before sending"),
           el("li", {}, "Never invents, changes or cleans data"),
           el("li", {}, "Never writes data of its own. Every file and link you get is the original from the author or the repository"),
           el("li", {}, "Never writes to an address it did not find in a paper, a university page or the journal's website"),

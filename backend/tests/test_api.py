@@ -256,3 +256,13 @@ def test_researcher_deletes_their_account_and_everything_in_it(api):
     # Logging in again is not possible, and the other researcher keeps everything.
     assert me_client.post("/api/login", json={"email": "leaving@uni.edu.pk", "password": "a long enough password"}).status_code == 401
     assert [r["id"] for r in stays.get("/api/reviews?mode=sandbox").json()] == [kept.json()["id"]]
+
+
+def test_a_new_sandbox_review_keeps_the_clock_while_another_review_is_at_work(client, api):
+    signup(client, "clock2@uni.edu.pk")
+    me = client.get("/api/me").json()["researcher"]
+    db = api.sandbox_for(me["id"]).db
+    client.post("/api/reviews?mode=sandbox", json={"title": "First", "prospero_id": "CRD420260001234", "papers": 1})
+    db.skip_time(500)
+    client.post("/api/reviews?mode=sandbox", json={"title": "Second", "prospero_id": "CRD420260001234", "papers": 1})
+    assert db.get_setting("clock_offset_hours") not in ("0", None)

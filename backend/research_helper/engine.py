@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import time
+from datetime import timedelta
 
 from google.adk.runners import InMemoryRunner
 from google.genai import types
@@ -142,8 +143,33 @@ class Engine:
         if lock.locked():
             return
         async with lock, Engine.slots:
+            before = self.db.get_case(case_id)
             try:
                 await self.wake(case_id, reason)
             except Exception:
                 # One failing case must not stop the others.
                 log.exception("Case %s failed while the orchestrator was working", case_id)
+            self._stalled(case_id, before)
+
+    def _stalled(self, case_id, before):
+        """A run that ended without a decision (an error, or no set_next_step) leaves the case due, and every
+        scheduler pass would run it again. Look once more in an hour; the second time, hand it to the researcher."""
+        case = self.db.get_case(case_id)
+        now = self.db.now().isoformat(timespec="seconds")
+        if case["state"] in ("closed", "data_received", "waiting_researcher") or not case["next_wake_at"] \
+                or case["next_wake_at"] > now or case["next_wake_at"] != before["next_wake_at"]:
+            self.db.set_setting(f"case_{case_id}_stalls", "0")
+            return
+        stalls = int(self.db.get_setting(f"case_{case_id}_stalls", "0") or 0) + 1
+        self.db.set_setting(f"case_{case_id}_stalls", str(stalls))
+        if stalls >= 2:
+            from research_helper.tools import hand_to_researcher
+            hand_to_researcher(self.db, self.mail, case_id,
+                               "The agents stopped twice without deciding what to do next on this paper. "
+                               "Look at it and answer the author, or close the request.")
+            return
+        later = (self.db.now() + timedelta(hours=1)).isoformat(timespec="seconds")
+        self.db.update_case(case_id, next_wake_at=later)
+        self.db.log_event("scheduler", "retry_later", {"reason": "The agents stopped without a decision. "
+                                                                 "They look at this paper again in an hour."},
+                          case_id=case_id)

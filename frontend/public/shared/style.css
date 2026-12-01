@@ -119,6 +119,8 @@ h2.spaced { margin-top: 22px; }
 .wordmark-login .tag { font-size: 8.5px; letter-spacing: 1.6px; color: #d8d2c4; }
 .credit .dev { margin-top: 18px; font-size: 13.5px; }
 .credit .dev strong { color: var(--lamp); letter-spacing: 1px; }
+.credit .legal-links { margin-top: 10px; font-size: 13px; }
+.credit .legal-links a { color: var(--muted); }
 
 /* Login and signup share one page. The card stays put and its face flips. */
 .auth { display: grid; grid-template-columns: 1.1fr .9fr; column-gap: 56px; align-items: center; min-height: calc(100vh - 240px); padding: 12px 0; }

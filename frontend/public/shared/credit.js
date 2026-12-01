@@ -1,4 +1,4 @@
-import { CREDIT } from "./config.js";
+import { CREDIT, SITE } from "./config.js";
 import { el } from "./api.js";
 
 // Sponsor names are set in text, not copied logo images.
@@ -23,6 +23,8 @@ export function renderCredit() {
       el("span", { class: "sponsors-label" }, "Sponsored by"),
       CREDIT.sponsors.map(wordmark)),
     el("p", { class: "dev" }, "Developed by ", el("strong", {}, CREDIT.developer)),
+    el("p", { class: "legal-links" },
+      el("a", { href: `${SITE}/privacy` }, "Privacy policy"), " · ", el("a", { href: `${SITE}/terms` }, "Terms of service")),
   );
 }
 

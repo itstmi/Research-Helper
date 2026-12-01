@@ -50,6 +50,8 @@ SIGNUP_CODE = os.environ.get("SIGNUP_CODE", "")
 TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")
 
 # Public addresses, used to build the Google sign-in return address and to send people back to the site.
+# Dates in the report are shown in the researcher's time zone (Pakistan, UTC+5). Stored times stay UTC.
+REPORT_UTC_OFFSET_HOURS = float(os.environ.get("REPORT_UTC_OFFSET_HOURS", "5"))
 SITE_URL = os.environ.get("SITE_URL", "https://rh.faahtech.pk").rstrip("/")
 API_URL = os.environ.get("API_URL", "https://rh-api.faahtech.pk").rstrip("/")
 GMAIL_REDIRECT_URI = f"{API_URL}/api/gmail/callback"

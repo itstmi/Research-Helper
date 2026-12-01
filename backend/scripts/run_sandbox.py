@@ -57,7 +57,7 @@ async def main(count, approve):
         seen = print_new_events(db, seen)
         if approve and day == 0:
             sent = approve_review(db, mail, researcher, review)
-            print(f"Researcher approved the first emails: {len(sent)} sent")
+            print(f"Researcher approved the first emails: {len(sent['sent'])} sent")
         open_cases = [c for c in db.list_cases(review, researcher) if c["state"] not in ("closed", "data_received")]
         if not open_cases:
             break

@@ -4,6 +4,7 @@ import functools
 import inspect
 import json
 import re
+import threading
 from datetime import timedelta
 
 from research_helper import config, fetch, sandbox_data
@@ -115,6 +116,16 @@ def build_tools(ctx, threaded=False):
 
 def _build_tools(ctx):
     db = ctx.db
+    # Tools can run at the same time (several papers, or several calls in one model turn). A rule that reads a
+    # count and then writes must not be passed by two calls at once, so those tools take turns.
+    rules_lock = threading.RLock()
+
+    def serial(fn):
+        @functools.wraps(fn)
+        def run(*args, **kwargs):
+            with rules_lock:
+                return fn(*args, **kwargs)
+        return run
 
     def log(case_id, agent, action, detail):
         db.log_event(agent, action, detail, case_id=case_id)
@@ -178,6 +189,9 @@ def _build_tools(ctx):
             return {"error": f"step must be one of {STEPS}"}
         if state not in CASE_STATES:
             return {"error": f"state must be one of {sorted(CASE_STATES)}"}
+        if case["state"] == "waiting_researcher" and state != "waiting_researcher":
+            return {"error": "This paper waits for the researcher. Keep state waiting_researcher; the researcher's "
+                             "answer on the paper's page, or a new reply from the author, moves it on."}
         if STEPS.index(step) < STEPS.index(case["step"]):
             return {"error": f"Cannot go back from {case['step']} to {step}"}
         if step == "reminder" and case["step"] == "request":
@@ -188,10 +202,11 @@ def _build_tools(ctx):
             return {"error": "No file has arrived for this case, so it cannot be data_received"}
         wake = None
         if step != "closed" and state not in ("closed", "data_received", "waiting_researcher"):
-            wake = (db.now() + timedelta(hours=max(wake_in_hours, 0))).isoformat(timespec="seconds")
+            wake = (db.now() + timedelta(hours=max(wake_in_hours, 1))).isoformat(timespec="seconds")
         fields = {"step": step, "state": state, "next_wake_at": wake}
         held = any(m["status"] == "awaiting_approval" for m in db.list_messages(case_id))
-        if held and state != "closed":
+        held = held and state not in ("closed", "waiting_researcher")
+        if held:
             # Nothing has gone out yet, so there is nothing to wait for. Approving sends the email
             # and sets the wait from the real send time.
             fields.update(state="working", next_wake_at=None)
@@ -203,14 +218,14 @@ def _build_tools(ctx):
             elif state == "closed":
                 fields["data_route"] = "none"
         db.update_case(case_id, **fields)
-        if held and state != "closed":
+        if held:
             reason = f"{reason} The email waits for the researcher's approval and the wait starts when it is sent."
         log(case_id, "orchestrator", "decision", {"decision": decision, "reason": reason, "step": step,
                                                   "state": fields["state"], "wake_at": fields["next_wake_at"]})
         if fields["state"] in ("waiting_researcher", "data_received") and case["state"] != fields["state"]:
             _notify(case_id, fields["state"], decision, reason)
         result = {"ok": True, "step": step, "state": fields["state"], "wake_at": fields["next_wake_at"]}
-        if held and state != "closed":
+        if held:
             result["note"] = "The email waits for the researcher's approval. Approving sends it and sets the wait, so do nothing more now."
         return result
 
@@ -247,16 +262,7 @@ def _build_tools(ctx):
         return {"ok": True, "route": route, "links_saved": len(link_urls)}
 
     def _notify(case_id, state, decision, reason):
-        """Tell the researcher by email when a paper needs them or data arrived. Live only sends; the sandbox logs."""
-        researcher = db.get_researcher_for_case(case_id)
-        title = db.get_case(case_id)["title"] or db.get_case(case_id)["doi"]
-        subject = (f"Research Helper: a paper needs you ({title[:60]})" if state == "waiting_researcher"
-                   else f"Research Helper: data arrived ({title[:60]})")
-        body = (f"{decision}\n\n{reason}\n\nPaper: {title}\nOpen it: {config.SITE_URL}/#/papers/{case_id}\n\n"
-                "This note comes from your own mailbox. Research Helper sends it only to you.")
-        notify = getattr(ctx.mail, "notify", None)
-        if notify:
-            notify(researcher, case_id, subject, body)
+        notify_researcher(db, ctx.mail, case_id, state, decision, reason)
 
     # Contact-finder
 
@@ -447,7 +453,10 @@ def _build_tools(ctx):
             return {"error": "No such incoming message for this case"}
         if label not in REPLY_LABELS:
             return {"error": f"label must be one of {sorted(REPLY_LABELS)}"}
-        needs_human = confidence < 0.7 or label in {"dua_required", "protocol_required"}
+        # A form or protocol only the researcher can give, or a reply the agent is unsure about, goes to the
+        # researcher in code. Delivery failures and out of office notes are machine messages and never unsure.
+        unsure = confidence < 0.7 and label not in {"bounce", "out_of_office"}
+        needs_human = unsure or label in {"dua_required", "protocol_required"}
         db.update_message(message_id, label=label, status="labelled")
         result = {"ok": True, "sent_to_researcher": needs_human}
         # A dead or refusing address is closed in code, so no later email can reach it.
@@ -462,13 +471,20 @@ def _build_tools(ctx):
         log(case_id, "correspondence", "reply_labelled",
             {"message_id": message_id, "label": label, "confidence": confidence, "summary": summary,
              "sent_to_researcher": needs_human, "contact_closed": result.get("contact_closed")})
+        if needs_human:
+            why = (f"The author asked for something only you can give: {summary}" if not unsure
+                   else f"The agents are not sure what this reply means, so you decide: {summary}")
+            hand_to_researcher(db, ctx.mail, case_id, why)
+            result["note"] = "The paper now waits for the researcher. Record your decision with state waiting_researcher."
         return result
 
     def _contact_for_reply(case_id, message):
         """Who a reply is about: the sender when it is a saved contact, otherwise the last address we wrote to.
         A delivery failure is always about the last address we wrote to."""
         contacts = db.list_contacts(case_id)
-        sender = (re.search(r"^From:\s*(\S+)", message["body"], re.MULTILINE) or [None, ""])[1].strip("<>").lower()
+        # Gmail writes "Name <address>", the sandbox only the address; take the address either way.
+        line = (re.search(r"^From:(.*)$", message["body"], re.MULTILINE) or [None, ""])[1]
+        sender = (EMAIL_RE.search(line) or [""])[0].lower()
         named = next((c for c in contacts if c["email"] == sender), None)
         if named:
             return named
@@ -528,12 +544,13 @@ def _build_tools(ctx):
         if not review or review["input_kind"] != "topic":
             return {"error": "Not a topic review"}
         page = max(int(page), 1)
-        done = int(db.get_setting(f"search_count_{review_id}", "0"))
         limit = SANDBOX_SEARCH_LIMIT if ctx.sandbox else SEARCH_LIMIT
-        if done >= limit:
-            return {"error": f"You have run {done} searches, the most allowed. Add the papers that fit from what you "
-                             "found, then call finish_search."}
-        db.set_setting(f"search_count_{review_id}", done + 1)
+        with rules_lock:
+            done = int(db.get_setting(f"search_count_{review_id}", "0"))
+            if done >= limit:
+                return {"error": f"You have run {done} searches, the most allowed. Add the papers that fit from what "
+                                 "you found, then call finish_search."}
+            db.set_setting(f"search_count_{review_id}", done + 1)
         if ctx.sandbox:
             matched, note = sandbox_data.search(query)
             works = [{"doi": p["doi"], "title": p["title"], "year": p["year"], "journal": p["journal"],
@@ -589,6 +606,8 @@ def _build_tools(ctx):
                      review_id=review_id)
         return {"ok": True}
 
+    set_next_step, set_data_route, record_contact, send_email, label_reply, add_paper = (
+        serial(f) for f in (set_next_step, set_data_route, record_contact, send_email, label_reply, add_paper))
     return {
         "paper_finder": [read_review, search_papers, add_paper, finish_search],
         "orchestrator": [read_case, read_paper, set_data_route, set_next_step],
@@ -599,7 +618,32 @@ def _build_tools(ctx):
     }
 
 
-def check_email(db, case_id, researcher, contact, kind, body):
+def notify_researcher(db, mail, case_id, state, decision, reason):
+    """Tell the researcher by email when a paper needs them or data arrived. Live only sends; the sandbox logs."""
+    researcher = db.get_researcher_for_case(case_id)
+    title = db.get_case(case_id)["title"] or db.get_case(case_id)["doi"]
+    subject = (f"Research Helper: a paper needs you ({title[:60]})" if state == "waiting_researcher"
+               else f"Research Helper: data arrived ({title[:60]})")
+    body = (f"{decision}\n\n{reason}\n\nPaper: {title}\nOpen it: {config.SITE_URL}/#/papers/{case_id}\n\n"
+            "This note comes from your own mailbox. Research Helper sends it only to you.")
+    notify = getattr(mail, "notify", None)
+    if notify:
+        notify(researcher, case_id, subject, body)
+
+
+def hand_to_researcher(db, mail, case_id, why):
+    """Put a paper in the researcher's hands: it waits for them and they get a note. Used by code, not left to an agent."""
+    case = db.get_case(case_id)
+    if case["state"] in ("closed", "waiting_researcher"):
+        return
+    db.update_case(case_id, state="waiting_researcher", next_wake_at=None)
+    db.log_event("scheduler", "needs_you", {"why": why}, case_id=case_id)
+    notify_researcher(db, mail, case_id, "waiting_researcher", "A paper needs you.", why)
+
+
+def check_email(db, case_id, researcher, contact, kind, body, message_id=None):
+    """Every rule an email must pass, checked when the agent writes it and again when the researcher approves it.
+    message_id is the waiting email being approved, so it is not counted against itself."""
     problems = []
     if contact is None:
         problems.append("Recipient is not a saved, verified contact")
@@ -608,7 +652,8 @@ def check_email(db, case_id, researcher, contact, kind, body):
     if re.search(r"https?://|www\.", body, re.IGNORECASE):
         problems.append("Links are not allowed")
     for label, value in (("review title", researcher["review_title"]), ("ORCID", researcher["orcid"]),
-                         ("institution", researcher["institution"]), ("PROSPERO ID", researcher["prospero_id"])):
+                         ("institution", researcher["institution"]), ("PROSPERO ID", researcher["prospero_id"]),
+                         ("researcher's name", researcher.get("name")), ("supervisor", researcher.get("supervisor"))):
         if value and value.lower() not in body.lower():
             problems.append(f"Missing {label}: {value}")
     if "anonymi" not in body.lower():
@@ -621,7 +666,7 @@ def check_email(db, case_id, researcher, contact, kind, body):
         if phrase in body.lower():
             problems.append(f"Rewrite in plain words, without: {phrase}")
 
-    messages = db.list_messages(case_id)
+    messages = [m for m in db.list_messages(case_id) if m["id"] != message_id]
     contacts = {c["id"]: c for c in db.list_contacts(case_id)}
     # An author who said no, or an address that bounced, is closed in code.
     if any(m["direction"] == "in" and m["label"] == "refused" for m in messages) or \
@@ -650,19 +695,30 @@ def check_email(db, case_id, researcher, contact, kind, body):
             problems.append("A co-author is written to only after the request to the first author")
         if to_this:
             problems.append("This co-author was already written to")
-    if kind == "editor":
-        if any(m["kind"] == "editor" for m in sent):
+        # One co-author per paper. Only an address that bounced frees the turn for another one.
+        elif any(m["kind"] == "coauthor" for m in live):
+            problems.append("A co-author was already written to for this paper. Only one co-author is asked")
+    is_editor = bool(contact) and contact.get("role") == "editor"
+    if kind == "editor" and contact and not is_editor:
+        problems.append("Editor emails go only to the journal's editorial address")
+    if kind == "editor" or is_editor:
+        # The editor rules hold whatever kind of email is used to reach the editorial address.
+        if kind not in ("editor", "reply"):
+            problems.append("The journal editor is written to only with kind editor")
+        if kind == "editor" and any(m["kind"] == "editor" for m in sent):
             problems.append("The editor is contacted only once")
-        if contact and contact.get("role") != "editor":
-            problems.append("Editor emails go only to the journal's editorial address")
+        if kind == "reply" and not any(m["kind"] == "editor" for m in to_this):
+            problems.append("A reply to the editor is only possible after the editor email")
         if not db.get_setting(f"case_{case_id}_policy"):
             problems.append("The journal's data policy has not been found, so the editor is not written to")
     if kind == "reply":
         last_out = max((m["id"] for m in sent), default=0)
+        # Only a labelled reply that a person wrote can be answered; an unread message may be a bounce.
         answers = [m for m in messages if m["direction"] == "in" and m["id"] > last_out
-                   and m["label"] not in ("bounce", "out_of_office")]
+                   and m["label"] and m["label"] not in ("bounce", "out_of_office")]
         if not answers:
-            problems.append("A reply answers a message from the author; there is none waiting for an answer")
+            problems.append("A reply answers a labelled message from the author; there is none waiting for an answer. "
+                            "Label new messages first")
 
     if researcher and sent_in_last_day(db, researcher["id"]) >= DAILY_EMAIL_LIMIT:
         problems.append("Daily email limit reached")
@@ -693,11 +749,26 @@ def approve_review(db, mail, researcher_id, review_id, message_ids=None):
         ).fetchall()
     if message_ids is not None:
         rows = [row for row in rows if row["id"] in set(message_ids)]
+    blocked, held = [], 0
     for row in rows:
         if sent_in_last_day(db, researcher_id) >= DAILY_EMAIL_LIMIT:
             # The rest wait for tomorrow. Approving again then sends them.
+            held = len(rows) - len(sent) - len(blocked)
             break
         to = db.get_setting(f"pending_to_{row['id']}")
+        # Things may have changed since the email was written (a refusal, a bounce), so every rule is checked again.
+        contact = next((c for c in db.list_contacts(row["case_id"]) if c["id"] == row["contact_id"]), None)
+        problems = check_email(db, row["case_id"], db.get_researcher_for_case(row["case_id"]), contact,
+                               row["kind"], row["body"], message_id=row["id"])
+        if problems:
+            db.update_message(row["id"], status="blocked")
+            db.log_event("researcher", "email_blocked", {"to": to, "kind": row["kind"], "problems": problems},
+                         case_id=row["case_id"])
+            if db.get_case(row["case_id"])["state"] not in ("closed", "data_received", "waiting_researcher"):
+                # The agents look at the paper again and choose what to do instead.
+                db.update_case(row["case_id"], state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+            blocked.append(row["id"])
+            continue
         mail.send(row["case_id"], to, row["subject"], row["body"], kind=row["kind"], message_id=row["id"])
         db.log_event("researcher", "approved_email", {"message_id": row["id"], "to": to}, case_id=row["case_id"])
         # The wait counts from the real send: 14 days after a request, 7 after anything else.
@@ -705,4 +776,4 @@ def approve_review(db, mail, researcher_id, review_id, message_ids=None):
         wake = (db.now() + timedelta(hours=hours)).isoformat(timespec="seconds")
         db.update_case(row["case_id"], state="waiting_reply", next_wake_at=wake)
         sent.append(row["id"])
-    return sent
+    return {"sent": sent, "blocked": blocked, "held": held}
