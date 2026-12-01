@@ -298,9 +298,11 @@ def test_a_review_without_a_prospero_id_is_fine(client):
 def test_dois_are_found_however_they_are_pasted(api):
     dois, bad = api.clean_dois(["10.12669/pjms.41.4.11718", "https://doi.org/10.1000/ABC", "http://dx.doi.org/10.1000/xyz.",
                                 "doi:10.5555/sandbox.001", "DOI: 10.1186/s12874-020-00964-6", "https://doi.org/10.1002%2Fsim.1234",
-                                "10.1000/abc", "not a doi", ""])
+                                "10.1000/abc", "not a doi", "", "(see 10.1016/S0140-6736(20)30183-5).",
+                                "https://doi.org/10.1000/q?utm=1#top", "10.1000/slash/"])
     assert dois == ["10.12669/pjms.41.4.11718", "10.1000/abc", "10.1000/xyz", "10.5555/sandbox.001",
-                    "10.1186/s12874-020-00964-6", "10.1002/sim.1234"]
+                    "10.1186/s12874-020-00964-6", "10.1002/sim.1234", "10.1016/s0140-6736(20)30183-5", "10.1000/q",
+                    "10.1000/slash"]
     assert bad == ["not a doi"]
 
 

@@ -52,11 +52,21 @@ def clean_dois(lines):
         text = unquote(line.strip()).lower()
         if not text:
             continue
-        found = [d.rstrip(".,;)]>\"'") for d in DOI_IN_TEXT.findall(text)]
-        if not found:
+        found = [_trim_doi(d) for d in DOI_IN_TEXT.findall(text)]
+        good = [d for d in found if DOI_PATTERN.match(d)]
+        if not good:
             bad.append(line.strip()[:80])
-        dois += [d for d in found if DOI_PATTERN.match(d)]
+        dois += good
     return list(dict.fromkeys(dois)), bad
+
+
+def _trim_doi(doi):
+    """Drops what a link or a sentence adds around a DOI: ?query, #fragment, a trailing slash or full stop, and a
+    closing bracket that is not part of the DOI. Brackets inside a DOI, as in 10.1016/s0140-6736(20)30183-5, stay."""
+    doi = re.split(r"[?#]", doi, maxsplit=1)[0]
+    while doi and doi[-1] in ".,;:/\"'>]}" or (doi.endswith(")") and doi.count(")") > doi.count("(")):
+        doi = doi[:-1]
+    return doi
 
 
 class Workspace:

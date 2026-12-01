@@ -18,12 +18,13 @@ TEXT_EXTENSIONS = {".txt", ".md"}
 UNREADABLE = {".xls": "Old Excel (.xls)", ".sav": "SPSS (.sav)", ".dta": "Stata (.dta)", ".pdf": "PDF",
               ".sas7bdat": "SAS (.sas7bdat)", ".xpt": "SAS transport (.xpt)"}
 # The first bytes a file of each type starts with. A file whose content does not match its name is refused,
-# so a program cannot come in named data.csv.
+# so a program cannot come in named data.csv. Office files with a password are stored as OLE, not as a zip.
+ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
+OLE = (b"\xd0\xcf\x11\xe0",)
 STARTS = {
-    ".xlsx": (b"PK\x03\x04",), ".docx": (b"PK\x03\x04",), ".zip": (b"PK\x03\x04", b"PK\x05\x06"),
-    ".odt": (b"PK\x03\x04",), ".pdf": (b"%PDF",), ".xls": (b"\xd0\xcf\x11\xe0",), ".doc": (b"\xd0\xcf\x11\xe0",),
+    ".xlsx": ZIP + OLE, ".docx": ZIP + OLE, ".zip": ZIP, ".odt": ZIP, ".doc": OLE,
     ".sav": (b"$FL2", b"$FL3"), ".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",),
-    ".xpt": (b"HEADER RECORD",),
+    ".xpt": (b"HEADER RECORD", b"**COMPRESSED**"),
 }
 PLAIN_TEXT = {".csv", ".tsv", ".txt", ".json", ".md"}
 # Programs for Windows, Linux and Mac. Never accepted, whatever the file is called. Real programs have zero bytes
@@ -31,9 +32,14 @@ PLAIN_TEXT = {".csv", ".tsv", ".txt", ".json", ".md"}
 PROGRAMS = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # Text saved by Excel as "Unicode text" is UTF-16 and full of zero bytes, but it is still text.
 UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
-# Inside a zip: programs, scripts and Office files with macros are refused.
-RISKY_IN_ZIP = {".exe", ".dll", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar", ".msi", ".lnk",
-                ".sh", ".app", ".xlsm", ".docm", ".pptm"}
+# Inside a zip (and inside Office files, which are zips): programs, scripts and Office files with macros are
+# refused. Analysis code researchers share (.R, .do, .sas, .py) is allowed: it never runs by opening it.
+RISKY_IN_ZIP = {".exe", ".dll", ".com", ".scr", ".pif", ".cpl", ".msi", ".msp", ".mst", ".bat", ".cmd", ".ps1",
+                ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".jar", ".lnk", ".url", ".scf",
+                ".reg", ".iqy", ".gadget", ".appx", ".msix", ".apk", ".sh", ".app", ".xlsm", ".xltm", ".xlam",
+                ".docm", ".dotm", ".pptm", ".potm", ".ppsm", ".sldm"}
+# Other archives cannot be looked inside here, so they are not accepted inside a zip.
+ARCHIVES_IN_ZIP = {".7z", ".rar", ".iso", ".cab", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".dmg", ".img", ".vhd"}
 MAX_ZIP_MEMBERS = 1000
 MAX_UNPACKED = 50 * 1024 * 1024
 MAX_SHEETS = 10
@@ -75,11 +81,16 @@ def content_problem(extension, content):
         return "Program files are not accepted"
     if extension in STARTS and not content.startswith(STARTS[extension]):
         return f"The file's content is not a {extension} file"
+    if extension == ".pdf" and b"%PDF" not in content[:1024]:
+        return "The file's content is not a .pdf file"
+    # An .xls may be real old Excel, a newer Excel file renamed, or a web page or table that Excel saved as .xls.
+    if extension == ".xls" and not (content.startswith(OLE + ZIP) or _is_text(content)):
+        return "The file's content is not a .xls file"
     if extension == ".dta" and not (content.startswith(b"<stata_dta>") or (head and 102 <= head[0] <= 119)):
         return "The file's content is not a .dta file"
-    if extension in PLAIN_TEXT and b"\x00" in content[:65536] and not content.startswith(UTF16_MARKS):
+    if extension in PLAIN_TEXT and not _is_text(content):
         return f"The file's content is not a {extension} text file"
-    if extension == ".zip":
+    if content.startswith(ZIP) and extension in {".zip", ".xlsx", ".docx", ".odt", ".xls"}:
         return _zip_problem(content)
     return None
 
@@ -88,21 +99,41 @@ def _is_program(content):
     return content.startswith(PROGRAMS) and b"\x00" in content[:64]
 
 
-def _zip_problem(content):
-    """A zip may only carry data: no programs, scripts or macro files inside, and not thousands of files."""
+def _is_text(content):
+    return content.startswith(UTF16_MARKS) or b"\x00" not in content[:65536]
+
+
+def _zip_problem(content, depth=0):
+    """A zip may only carry data: no programs, scripts or macro files inside, no archives that cannot be checked,
+    and not thousands of files. A zip inside it is checked the same way, one level deep."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
         members = [i for i in archive.infolist() if not i.is_dir()]
         if len(members) > MAX_ZIP_MEMBERS:
             return "The zip holds too many files"
         for info in members:
-            if Path(info.filename).suffix.lower() in RISKY_IN_ZIP:
-                return f"The zip holds a file that is not data ({Path(info.filename).name})"
+            # "run.bat." and "run.bat " open as run.bat on Windows.
+            name = Path(info.filename.rstrip(" .")).name
+            suffix = Path(name).suffix.lower()
+            if suffix in RISKY_IN_ZIP:
+                return f"The zip holds a file that is not data ({name})"
+            if suffix in ARCHIVES_IN_ZIP:
+                return f"The zip holds another archive that cannot be checked ({name})"
+            if info.flag_bits & 0x1:
+                continue  # password protected: only its name can be checked
+            if suffix == ".zip":
+                if depth >= 1:
+                    return f"The zip holds zips inside zips ({name})"
+                problem = _zip_problem(_read_member(archive, info.filename), depth + 1)
+                if problem:
+                    return problem
+                continue
             with archive.open(info) as member:
                 if _is_program(member.read(64)):
-                    return f"The zip holds a program ({Path(info.filename).name})"
-    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as error:
-        return f"The zip file cannot be opened ({error})"
+                    return f"The zip holds a program ({name})"
+    except Exception as error:
+        # A damaged or unusual zip is refused, never left to break the mailbox.
+        return f"The zip file cannot be opened ({type(error).__name__})"
     return None
 
 
@@ -123,6 +154,10 @@ def describe_table(path, max_rows=5):
 
 def _describe_bytes(name, content, max_rows):
     extension = Path(name).suffix.lower()
+    if extension == ".xls" and content.startswith(ZIP):
+        extension = ".xlsx"  # a newer Excel file saved with the old name
+    elif extension == ".xls" and _is_text(content) and not content.lstrip()[:1] == b"<":
+        extension = ".txt"  # a table Excel saved as text
     if extension in UNREADABLE:
         return {"unreadable": f"{UNREADABLE[extension]} files cannot be opened here. The researcher must open this "
                               "file and check it; report the check as unclear."}

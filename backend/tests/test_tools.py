@@ -577,3 +577,34 @@ def test_a_file_must_be_what_its_name_says(tmp_path):
     stored = store_file(db, tmp_path / "files", case, "data.docx", buffer.getvalue())
     table = describe_table(next(f for f in db.list_files(case) if f["id"] == stored["file_id"])["path"])
     assert table["columns"] == ["id", "arm"] and table["row_count"] == 2
+
+
+def test_real_data_files_pass_and_hidden_programs_do_not():
+    import io
+    import zipfile
+    from research_helper.files import content_problem
+
+    def zipped(**files):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name.replace("_dot_", "."), data)
+        return buffer.getvalue()
+
+    # Kept: password protected Office files, an .xls that is text or a renamed .xlsx, a PDF with bytes before
+    # %PDF, a compressed SAS transport file.
+    for extension, content in ((".xlsx", b"\xd0\xcf\x11\xe0 encrypted"), (".docx", b"\xd0\xcf\x11\xe0 encrypted"),
+                               (".xls", b"id\tarm\n1\tzinc\n"), (".xls", zipped(a_dot_xml=b"<x/>")),
+                               (".pdf", b"\r\n%PDF-1.4 data"), (".xpt", b"**COMPRESSED** data")):
+        assert content_problem(extension, content) is None, extension
+    # Refused: a damaged zip (never an unhandled error), a zip in a zip holding a program, other archives inside,
+    # scripts and names ending in a dot, and an Office file that is really a zip of programs.
+    damaged = bytearray(zipped(data_dot_csv=b"a,b\n" * 200))
+    damaged[40:60] = b"\x00" * 20
+    assert "cannot be opened" in content_problem(".zip", bytes(damaged))
+    inner = zipped(setup_dot_exe=b"MZ\x90\x00")
+    assert "not data" in content_problem(".zip", zipped(inner_dot_zip=inner))
+    assert "another archive" in content_problem(".zip", zipped(more_dot_7z=b"7z"))
+    assert "not data" in content_problem(".zip", zipped(page_dot_hta=b"<html>"))
+    assert "not data" in content_problem(".zip", zipped(**{"run_dot_bat_dot_": b"echo"}))
+    assert "program" in content_problem(".docx", zipped(word_dot_bin=b"MZ\x90\x00\x03"))

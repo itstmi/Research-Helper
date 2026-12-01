@@ -85,6 +85,10 @@ class Engine:
             f"Review: '{researcher['review_title']}'"
             + (f", PROSPERO {researcher['prospero_id']}." if researcher["prospero_id"] else ", not registered on PROSPERO.")
         )
+        asked = self.db.get_setting(f"case_{case_id}_ask_more")
+        if asked:
+            # Given whatever else woke the paper, so a reply arriving at the same moment never hides it.
+            message += f" The researcher says part of the data is still missing: {asked}"
         await self._run(self.runner, f"case-{case_id}", message, "orchestrator", reason,
                         review_id=case["review_id"], case_id=case_id)
 
@@ -170,6 +174,8 @@ class Engine:
         self.db.set_setting(f"case_{case_id}_stalls", str(stalls))
         if stalls >= 2:
             from research_helper.tools import hand_to_researcher
+            # The researcher takes over; an old request for a missing part must not come back later.
+            self.db.set_setting(f"case_{case_id}_ask_more", "")
             hand_to_researcher(self.db, self.mail, case_id,
                                "The agents stopped twice without deciding what to do next on this paper. "
                                "Look at it and answer the author, or close the request.")

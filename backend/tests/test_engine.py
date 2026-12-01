@@ -249,3 +249,50 @@ def test_the_researchers_missing_part_is_the_reason_until_the_agents_act(tmp_pat
     asyncio.run(go())
     assert reasons == ["the researcher says part of the data is still missing: the placebo group is missing"]
     assert not db.get_setting(f"case_{case}_ask_more")
+
+
+def test_a_paper_handed_to_the_researcher_forgets_the_old_missing_part_request(tmp_path):
+    db = Database(tmp_path / "forget.db")
+    researcher = db.add_researcher("fg@uni.edu.pk", "Fg")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/fg")
+    db.update_case(case, state="working", next_wake_at=db.now().isoformat(timespec="seconds"))
+    db.set_setting(f"case_{case}_ask_more", "the 6 month follow-up")
+
+    class Mail(NoMail):
+        def notify(self, *args):
+            pass
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.case_locks = db, Mail(), {}
+
+    async def silent_wake(case_id, reason):
+        pass
+
+    engine.wake = silent_wake
+
+    async def go():
+        Engine.slots = asyncio.Semaphore(4)
+        await engine.tick()
+        db.skip_time(2)
+        await engine.tick()
+
+    asyncio.run(go())
+    assert db.get_case(case)["state"] == "waiting_researcher"
+    assert not db.get_setting(f"case_{case}_ask_more")
+
+
+def test_the_wake_message_always_carries_the_researchers_note(tmp_path):
+    db = Database(tmp_path / "note.db")
+    researcher = db.add_researcher("nt@uni.edu.pk", "Nt", orcid="0000-0002-1825-0097", institution="AKU")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/nt")
+    db.set_setting(f"case_{case}_ask_more", "the placebo group")
+    engine = Engine.__new__(Engine)
+    engine.db, engine.runner = db, None
+    sent = []
+
+    async def fake_run(runner, session, message, agent, reason, **kwargs):
+        sent.append(message)
+
+    engine._run = fake_run
+    asyncio.run(engine.wake(case, "a reply arrived"))
+    assert "a reply arrived" in sent[0] and "still missing: the placebo group" in sent[0]

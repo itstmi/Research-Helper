@@ -188,6 +188,9 @@ class LiveMail:
             try:
                 content = self.gmail.attachment(access, message["id"], item["id"])
                 store_file(self.db, self.files_dir, case_id, item["name"], content, message_id=message_id)
-            except (ValueError, GmailError) as error:
-                self.db.log_event("mailbox", "file_skipped", {"name": item["name"], "reason": str(error)}, case_id=case_id)
+            except Exception as error:
+                # Any problem with one attachment is recorded and skipped; it must never stop the reply being
+                # marked as read, or the same reply would be stored again on every check.
+                reason = str(error) if isinstance(error, (ValueError, GmailError)) else "the file could not be read"
+                self.db.log_event("mailbox", "file_skipped", {"name": item["name"], "reason": reason}, case_id=case_id)
         return {"case_id": case_id, "message_id": message_id}
