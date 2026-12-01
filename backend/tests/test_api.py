@@ -293,3 +293,12 @@ def test_a_review_without_a_prospero_id_is_fine(client):
     reviews = {r["title"]: r for r in client.get("/api/reviews?mode=sandbox").json()}
     assert reviews["Education review"]["prospero_id"] is None and reviews["Economics review"]["prospero_id"] is None
     assert client.post("/api/reviews?mode=sandbox", json={"title": "Bad id review", "prospero_id": "12345"}).status_code == 422
+
+
+def test_dois_are_found_however_they_are_pasted(api):
+    dois, bad = api.clean_dois(["10.12669/pjms.41.4.11718", "https://doi.org/10.1000/ABC", "http://dx.doi.org/10.1000/xyz.",
+                                "doi:10.5555/sandbox.001", "DOI: 10.1186/s12874-020-00964-6", "https://doi.org/10.1002%2Fsim.1234",
+                                "10.1000/abc", "not a doi", ""])
+    assert dois == ["10.12669/pjms.41.4.11718", "10.1000/abc", "10.1000/xyz", "10.5555/sandbox.001",
+                    "10.1186/s12874-020-00964-6", "10.1002/sim.1234"]
+    assert bad == ["not a doi"]

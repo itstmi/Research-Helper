@@ -145,7 +145,8 @@ Look at all the files together, as one dataset:
 - Compare the total row count and the groups with the paper. A few rows less can be dropouts; say so.
 - verdict complete: the unit, rows and groups the paper reports are there. partial: a group, many rows or a
   measure the methods describe is missing; name exactly what. unclear: you cannot match the files to the paper.
-- An Excel file can hold several sheets; look at each. A zip shows the files inside it and a summary of each.
+- An Excel file can hold several sheets and a Word file several tables; look at each. A zip shows the files
+  inside it and a summary of each. PDF, SPSS, Stata, SAS and old Excel files cannot be opened here.
 - If inspect_file says a file cannot be opened here (unreadable), never guess what is in it: the verdict is
   unclear and the summary names the file the researcher must open.
 Record it with report_data_check, with a short plain summary for the researcher. You only read; you never

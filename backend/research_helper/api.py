@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
+from urllib.parse import unquote
 
 import httpx
 from argon2 import PasswordHasher
@@ -25,7 +26,7 @@ from pydantic import BaseModel, Field, field_validator
 from research_helper import clock, config, sandbox_data
 from research_helper.db import Database
 from research_helper.engine import Engine
-from research_helper.files import RESEARCHER_EXTENSIONS, RESEARCHER_MAX_BYTES, store_file
+from research_helper.files import RESEARCHER_EXTENSIONS, RESEARCHER_MAX_BYTES, content_problem, store_file
 from research_helper.gmail import Gmail, GmailError
 from research_helper.llm import build_models
 from research_helper.mail import LiveMail, SandboxMail
@@ -39,6 +40,22 @@ SESSION_COOKIE = "rh_session"
 SESSION_HOURS = 12
 TURNSTILE_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 DOI_PATTERN = re.compile(r"^10\.\d{4,9}/\S+$")
+DOI_IN_TEXT = re.compile(r"10\.\d{4,9}/\S+")
+
+
+def clean_dois(lines):
+    """DOIs as researchers paste them: bare (10.x/y), as a link (https://doi.org/, http://dx.doi.org/),
+    or with a label (doi:10.x, DOI: 10.x). Returns the clean DOIs in order and the lines with none in them."""
+    dois, bad = [], []
+    for line in lines:
+        text = unquote(line.strip()).lower()
+        if not text:
+            continue
+        found = [d.rstrip(".,;)]>\"'") for d in DOI_IN_TEXT.findall(text)]
+        if not found:
+            bad.append(line.strip()[:80])
+        dois += [d for d in found if DOI_PATTERN.match(d)]
+    return list(dict.fromkeys(dois)), bad
 
 
 class Workspace:
@@ -431,8 +448,7 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
     elif space.sandbox:
         papers = [(p["doi"], p["title"]) for p in sandbox_data.PAPERS[: data.papers]]
     else:
-        dois = list(dict.fromkeys(d.strip().lower().removeprefix("https://doi.org/") for d in data.dois if d.strip()))
-        bad = [d for d in dois if not DOI_PATTERN.match(d)]
+        dois, bad = clean_dois(data.dois)
         if bad or not dois:
             raise HTTPException(400, f"Check these DOIs: {', '.join(bad) or 'none given'}")
         papers = [(d, None) for d in dois]
@@ -551,6 +567,10 @@ async def answer(case_id: int, data: Answer, space=Depends(workspace), researche
             raise HTTPException(400, "The file could not be read. Choose it again.")
         if len(content) > RESEARCHER_MAX_BYTES:
             raise HTTPException(400, "The file is larger than 10 MB")
+        # Checked before the email goes out, so a refused file never leaves half sent.
+        problem = content_problem(Path(name).suffix.lower(), content)
+        if problem:
+            raise HTTPException(400, f"{problem}. Choose the file again.")
         attachment = (name, content)
     asked = [m for m in db.list_messages(case_id) if m["direction"] == "in"]
     subject = asked[-1]["subject"] if asked and asked[-1]["subject"] else "Data request"

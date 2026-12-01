@@ -365,7 +365,7 @@ async function newReviewPage() {
     sandbox() ? el("p", { class: "muted small" }, "The sandbox is a test lab with made-up papers in eight fields: health, AI, agriculture, economics, education, environment, engineering and social science. The paper finder searches only those here. A live review searches real papers in every field for any topic") : null);
   const listFields = el("div", { class: "stack" },
     sandbox() ? el("p", { class: "muted small" }, "The sandbox uses its own made-up papers, so there is nothing to paste.")
-      : el("label", {}, "DOIs of your papers, one per line (up to 100)",
+      : el("label", {}, "DOIs of your papers, one per line (up to 100). A plain DOI or a doi.org link both work",
           el("textarea", { name: "dois", rows: 6, placeholder: "10.12669/pjms.41.4.11718" })),
     el("label", { class: "check" },
       el("input", { type: "checkbox", name: "marked" }),
@@ -401,7 +401,8 @@ async function newReviewPage() {
         Object.assign(body, { input_kind: "topic", topic: data.topic.trim(), paper_target: Number(data.paper_target) || 25 });
       } else {
         body.input_kind = data.marked ? "marked" : "dois";
-        if (!sandbox()) body.dois = data.dois.split(/\s+/).filter(Boolean);
+        // One paper per line; the server finds the DOI in each line, whether it is bare, a link or "doi: ...".
+        if (!sandbox()) body.dois = data.dois.split(/\n+/).map((line) => line.trim()).filter(Boolean);
       }
       const created = await api("/api/reviews", { method: "POST", body });
       rememberReview(created.id);
@@ -784,7 +785,11 @@ async function paperPage(id) {
             ? el("ul", { class: "files" }, data.files.map((f) => el("li", {},
                 el("a", { href: fileUrl(f.id) }, f.filename),
                 el("span", { class: "faint" }, `${(f.size / 1024).toFixed(1)} KB, received ${when(f.created_at, true)}`),
-                el("code", { title: f.sha256 }, `SHA-256 ${f.sha256.slice(0, 20)}…`))))
+                el("span", { class: "hash-row" }, el("code", { class: "hash" }, `SHA-256 ${f.sha256}`),
+                  el("button", { type: "button", class: "quiet small", onclick: async (e) => {
+                    try { await navigator.clipboard.writeText(f.sha256); e.target.textContent = "Copied"; }
+                    catch { e.target.textContent = "Select and copy"; }
+                  } }, "Copy")))))
             : el("p", { class: "muted" }, "Nothing received yet."),
           data.sent_files.length ? el("h3", {}, "You sent") : null,
           data.sent_files.length ? el("ul", { class: "files" }, data.sent_files.map((f) => el("li", {},
@@ -1006,12 +1011,14 @@ async function reportPage() {
         box(t.needs_researcher, "need you (an agreement, a protocol or a decision)", "#/papers?show=waiting_researcher"),
         box(t.other_reply, "replied, no decision yet", "#/papers?show=waiting_reply"))),
     el("section", { class: "paper-letter methods" }, el("h2", {}, "For your methods section"), el("p", {}, r.methods_text), review ? copy : null),
-    el("table", { class: "spaced" },
-      el("thead", {}, el("tr", {}, el("th", {}, "Study"), el("th", {}, "Emails sent"), el("th", {}, "Outcome"))),
-      el("tbody", {}, r.studies.length ? null : el("tr", {}, el("td", { colspan: 3, class: "muted" }, "No studies yet.")), r.studies.map((s) => el("tr", {},
+    el("div", { class: "table-scroll spaced" }, el("table", {},
+      el("thead", {}, el("tr", {}, el("th", {}, "Study"), el("th", {}, "Emails sent"), el("th", {}, "Outcome"), el("th", {}, "Files received (SHA-256)"))),
+      el("tbody", {}, r.studies.length ? null : el("tr", {}, el("td", { colspan: 4, class: "muted" }, "No studies yet.")), r.studies.map((s) => el("tr", {},
         el("td", {}, el("a", { href: `#/papers/${s.case_id}` }, s.title || s.doi)),
         el("td", {}, s.emails_sent.map((m) => `${KIND_WORDS[m.kind] || m.kind} ${m.date}`).join(", ") || "none"),
-        el("td", {}, s.outcome, s.note ? el("span", { class: "faint block" }, `Agents' note: ${s.note}`) : null))))),
+        el("td", {}, s.outcome, s.note ? el("span", { class: "faint block" }, `Agents' note: ${s.note}`) : null),
+        el("td", { class: "files-cell" }, s.files.length ? s.files.map((f) => el("div", {},
+          el("span", { class: "block" }, f.name), el("code", { class: "hash" }, f.sha256))) : "none")))))),
   ], side, "report"));
 }
 

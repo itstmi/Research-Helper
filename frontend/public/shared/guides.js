@@ -178,7 +178,7 @@ export const SAFEGUARDS = [
   ["Rules in code", "The rules live in the tools the agents use. An email without your details, with a link, to an address that bounced or to an author who said no is refused by the code whatever the AI decides"],
   ["Addresses with proof", "An address is saved only when it is written in a text the agents actually read, and the line where it appears is kept as evidence"],
   ["Your own mailbox", "Emails go from your Gmail. The agents read only the replies to their own emails, nothing else in your mailbox. The key Google gives us is stored encrypted"],
-  ["Files kept as they came", "Every file is stored unchanged with a SHA-256 checksum. The data checker only reads"],
+  ["Files kept as they came", "Every file is stored unchanged with a SHA-256 checksum. A file must be what its name says, and programs are never accepted. The data checker only reads; PDF, SPSS, Stata and SAS files are kept for you to open"],
   ["Safe downloads", "Pages and files are opened only from public web addresses, every redirect is checked and nothing larger than 25 MB is taken"],
   ["Only you see your reviews", "Each researcher's reviews, files and sandbox are kept apart and checked on every request. A sign-in expires after 12 hours"],
   ["Every step on record", "Every decision, with its reason, and every step of every agent run is kept and shown in the live agent view. Very long texts are shortened there"],

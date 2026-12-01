@@ -7,14 +7,34 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-ALLOWED_EXTENSIONS = {".csv", ".tsv", ".txt", ".xlsx", ".xls", ".sav", ".dta", ".json", ".zip"}
+ALLOWED_EXTENSIONS = {".csv", ".tsv", ".txt", ".xlsx", ".xls", ".sav", ".dta", ".json", ".zip", ".pdf", ".docx",
+                      ".sas7bdat", ".xpt"}
 MAX_BYTES = 25 * 1024 * 1024
 # What a researcher may attach to their own reply: a signed agreement or their protocol.
 RESEARCHER_EXTENSIONS = {".pdf", ".docx", ".doc", ".odt", ".txt", ".png", ".jpg", ".jpeg"}
 RESEARCHER_MAX_BYTES = 10 * 1024 * 1024
 TEXT_EXTENSIONS = {".txt", ".md"}
 # Accepted from authors, but there is no reader for them here without adding a package.
-UNREADABLE = {".xls": "Old Excel (.xls)", ".sav": "SPSS (.sav)", ".dta": "Stata (.dta)"}
+UNREADABLE = {".xls": "Old Excel (.xls)", ".sav": "SPSS (.sav)", ".dta": "Stata (.dta)", ".pdf": "PDF",
+              ".sas7bdat": "SAS (.sas7bdat)", ".xpt": "SAS transport (.xpt)"}
+# The first bytes a file of each type starts with. A file whose content does not match its name is refused,
+# so a program cannot come in named data.csv.
+STARTS = {
+    ".xlsx": (b"PK\x03\x04",), ".docx": (b"PK\x03\x04",), ".zip": (b"PK\x03\x04", b"PK\x05\x06"),
+    ".odt": (b"PK\x03\x04",), ".pdf": (b"%PDF",), ".xls": (b"\xd0\xcf\x11\xe0",), ".doc": (b"\xd0\xcf\x11\xe0",),
+    ".sav": (b"$FL2", b"$FL3"), ".png": (b"\x89PNG",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",),
+    ".xpt": (b"HEADER RECORD",),
+}
+PLAIN_TEXT = {".csv", ".tsv", ".txt", ".json", ".md"}
+# Programs for Windows, Linux and Mac. Never accepted, whatever the file is called. Real programs have zero bytes
+# near the start, which a text table never has, so a CSV whose first column is called "MZ..." is not caught.
+PROGRAMS = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+# Text saved by Excel as "Unicode text" is UTF-16 and full of zero bytes, but it is still text.
+UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
+# Inside a zip: programs, scripts and Office files with macros are refused.
+RISKY_IN_ZIP = {".exe", ".dll", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar", ".msi", ".lnk",
+                ".sh", ".app", ".xlsm", ".docm", ".pptm"}
+MAX_ZIP_MEMBERS = 1000
 MAX_UNPACKED = 50 * 1024 * 1024
 MAX_SHEETS = 10
 MAX_ZIP_FILES = 10
@@ -33,6 +53,9 @@ def store_file(db, base_dir, case_id, filename, content, message_id=None, origin
         raise ValueError(f"File type {extension or '(none)'} is not accepted")
     if len(content) > limit:
         raise ValueError(f"File is larger than {limit // (1024 * 1024)} MB")
+    problem = content_problem(extension, content)
+    if problem:
+        raise ValueError(problem)
 
     folder = Path(base_dir) / f"case_{case_id}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -43,6 +66,44 @@ def store_file(db, base_dir, case_id, filename, content, message_id=None, origin
     file_id = db.add_file(case_id, Path(filename).name, digest, len(content), str(path), message_id=message_id,
                           origin=origin)
     return {"file_id": file_id, "sha256": digest, "size": len(content)}
+
+
+def content_problem(extension, content):
+    """Why a file's content does not fit its name, or None. Checked before anything is saved."""
+    head = content[:16]
+    if _is_program(content):
+        return "Program files are not accepted"
+    if extension in STARTS and not content.startswith(STARTS[extension]):
+        return f"The file's content is not a {extension} file"
+    if extension == ".dta" and not (content.startswith(b"<stata_dta>") or (head and 102 <= head[0] <= 119)):
+        return "The file's content is not a .dta file"
+    if extension in PLAIN_TEXT and b"\x00" in content[:65536] and not content.startswith(UTF16_MARKS):
+        return f"The file's content is not a {extension} text file"
+    if extension == ".zip":
+        return _zip_problem(content)
+    return None
+
+
+def _is_program(content):
+    return content.startswith(PROGRAMS) and b"\x00" in content[:64]
+
+
+def _zip_problem(content):
+    """A zip may only carry data: no programs, scripts or macro files inside, and not thousands of files."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(content))
+        members = [i for i in archive.infolist() if not i.is_dir()]
+        if len(members) > MAX_ZIP_MEMBERS:
+            return "The zip holds too many files"
+        for info in members:
+            if Path(info.filename).suffix.lower() in RISKY_IN_ZIP:
+                return f"The zip holds a file that is not data ({Path(info.filename).name})"
+            with archive.open(info) as member:
+                if _is_program(member.read(64)):
+                    return f"The zip holds a program ({Path(info.filename).name})"
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError) as error:
+        return f"The zip file cannot be opened ({error})"
+    return None
 
 
 def verify_checksum(path, expected):
@@ -67,7 +128,9 @@ def _describe_bytes(name, content, max_rows):
                               "file and check it; report the check as unclear."}
     if extension == ".xlsx":
         return _describe_xlsx(content, max_rows)
-    text = content.decode("utf-8", errors="replace")
+    if extension == ".docx":
+        return _describe_docx(content, max_rows)
+    text = content.decode("utf-16" if content.startswith(UTF16_MARKS) else "utf-8-sig", errors="replace")
     if extension == ".json":
         return _describe_json(text, max_rows)
     if extension in TEXT_EXTENSIONS and not _looks_like_table(text):
@@ -157,6 +220,27 @@ def _xlsx_rows(xml, shared):
         if len(rows) > MAX_TABLE_ROWS:
             break
     return rows
+
+
+WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+def _describe_docx(content, max_rows):
+    """A Word file: its tables as tables (the first row as column names), and its text when there is no table."""
+    try:
+        document = ET.fromstring(_read_member(zipfile.ZipFile(io.BytesIO(content)), "word/document.xml"))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as error:
+        return {"unreadable": f"The Word file could not be read ({error}). The researcher must open it."}
+    cell_text = lambda cell: " ".join("".join(t.text or "" for t in p.iter(f"{WORD_NS}t")) for p in cell.iter(f"{WORD_NS}p")).strip()
+    tables = []
+    for table in document.iter(f"{WORD_NS}tbl"):
+        rows = [[cell_text(c) for c in row.findall(f"{WORD_NS}tc")] for row in table.findall(f"{WORD_NS}tr")]
+        if rows:
+            tables.append(_summarise(rows[:MAX_TABLE_ROWS], max_rows))
+    text = "\n".join("".join(t.text or "" for t in p.iter(f"{WORD_NS}t")) for p in document.iter(f"{WORD_NS}p"))
+    if not tables:
+        return {"text": text[:4000]}
+    return tables[0] if len(tables) == 1 else {"tables": tables[:MAX_SHEETS]}
 
 
 def _read_member(archive, name):

@@ -542,3 +542,38 @@ def test_an_email_for_an_unregistered_review_needs_no_prospero_id(tmp_path):
     from research_helper.tools import check_email
     contact = db.list_contacts(case)[0]
     assert not any("PROSPERO" in p for p in check_email(db, case, db.get_researcher_for_case(case), contact, "reminder", body))
+
+
+def test_a_file_must_be_what_its_name_says(tmp_path):
+    import io
+    import zipfile
+    from research_helper.files import content_problem, describe_table, store_file
+    db = Database(tmp_path / "f.db")
+    case = db.add_case(db.add_review(db.add_researcher("f@uni.edu.pk", "F"), "R"), "10.1/f")
+    # A program renamed to look like data is refused, and so is a file whose content does not match its name.
+    for name, content in (("data.csv", b"MZ\x90\x00 program"), ("data.xlsx", b"just text"), ("data.pdf", b"PK\x03\x04"),
+                          ("data.txt", b"a,b\x00\x00binary"), ("run.zip", b"\x7fELF program")):
+        with pytest.raises(ValueError):
+            store_file(db, tmp_path / "files", case, name, content)
+    assert content_problem(".pdf", b"%PDF-1.7 ...") is None and content_problem(".csv", b"a,b\n1,2\n") is None
+    # A column called MZ is still a table, and Excel's "Unicode text" (UTF-16) is still text.
+    assert content_problem(".csv", b"MZ_score,arm\n1,zinc\n") is None
+    assert content_problem(".txt", "id\tarm\n1\tzinc\n".encode("utf-16")) is None
+    risky = io.BytesIO()
+    with zipfile.ZipFile(risky, "w") as archive:
+        archive.writestr("data.csv", "a,b\n1,2\n")
+        archive.writestr("setup.exe", b"MZ\x90\x00\x03\x00")
+    assert "not data" in content_problem(".zip", risky.getvalue())
+    # PDF and SAS files are kept for the researcher to open; a Word table is read like any table.
+    assert store_file(db, tmp_path / "files", case, "tables.pdf", b"%PDF-1.7 data")["size"] > 0
+    pdf = next(f for f in db.list_files(case) if f["filename"] == "tables.pdf")
+    assert "unreadable" in describe_table(pdf["path"])
+    buffer = io.BytesIO()
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    row = lambda *cells: "<w:tr>" + "".join(f"<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>" for c in cells) + "</w:tr>"
+    with zipfile.ZipFile(buffer, "w") as word:
+        word.writestr("word/document.xml", f"<w:document {ns}><w:body><w:tbl>{row('id', 'arm')}{row('1', 'zinc')}"
+                                           f"{row('2', 'placebo')}</w:tbl></w:body></w:document>")
+    stored = store_file(db, tmp_path / "files", case, "data.docx", buffer.getvalue())
+    table = describe_table(next(f for f in db.list_files(case) if f["id"] == stored["file_id"])["path"])
+    assert table["columns"] == ["id", "arm"] and table["row_count"] == 2

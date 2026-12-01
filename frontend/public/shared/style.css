@@ -535,3 +535,17 @@ label.check input { width: 18px; height: 18px; margin: 2px 0 0; padding: 0; acce
 .danger-zone input { width: 100%; max-width: 420px; }
 button.danger { background: var(--warn); border-color: var(--warn); color: var(--night); }
 button.danger:disabled { opacity: .45; cursor: not-allowed; }
+/* Checksums: shown in full so they can be checked, and allowed to break across lines */
+code.hash { display: block; font-size: 11.5px; line-height: 1.45; word-break: break-all; color: var(--muted); }
+.files-cell { min-width: 200px; max-width: 300px; }
+.files-cell div + div { margin-top: 8px; }
+.hash-row { display: flex; gap: 8px; align-items: flex-start; }
+.hash-row code.hash { flex: 1; }
+button.small { padding: 4px 10px; font-size: 12.5px; }
+.table-scroll { overflow-x: auto; }
+@media print {
+  .table-scroll { overflow: visible; }
+  /* Every word on paper in dark ink: light screen colours fade out when printed */
+  main, main * { color: #111 !important; }
+}
+.main-col { min-width: 0; }
