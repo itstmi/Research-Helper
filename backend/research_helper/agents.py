@@ -47,12 +47,12 @@ Guidance:
   working. Approving sends it and starts the wait, so do not say it was sent.
 - After a request, wait 14 days (336 hours) for a reply before the reminder.
 - After an unanswered reminder, wait 7 days, then try one co-author (only one per paper; the code refuses a
-  second unless the first one's address bounced). After that, ask contact_finder for the
+  second unless the first one's address bounced) and wait 7 days. After that, ask contact_finder for the
   journal's data policy and editorial address; if both are found, write to the editor once, otherwise close.
 - Bounce: the address is closed by the code. Do not wait and do not send a reminder. In this same wake-up ask
   contact_finder for a newer address of the same author (their other papers, their university page) or another
   listed author, then have correspondence send the request to that person (kind request for the same author at
-  a new address, kind coauthor for another author). Then wait 14 days.
+  a new address, kind coauthor for another author). Then wait 14 days after a request, 7 days after a co-author.
 - Out of office: nothing to do now. Keep the wake-up time so the reminder goes when it is due.
 - Data use agreement or protocol requested, or a reply the correspondence agent was not sure about: the code
   has already given the paper to the researcher. Set state waiting_researcher and say exactly what the author
