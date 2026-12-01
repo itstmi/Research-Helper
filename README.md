@@ -54,3 +54,7 @@ Frontend: `frontend/` is a Cloudflare Worker with static assets (`npx wrangler d
 ## Status
 
 Built for the DevFest Pakistan 2026 Buildathon (theme: Agents of Change).
+
+## License
+
+Copyright (c) 2026 FAAH TECH. All rights reserved. The code is public only to be viewed and judged; using, copying or running it needs written permission. See [LICENSE](LICENSE).
