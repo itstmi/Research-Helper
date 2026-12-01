@@ -21,7 +21,7 @@ Research Helper hands this work to a team of AI agents. The researcher gives a t
 
 ## Safeguards
 
-- Rules live in code, inside the tools: no links, the researcher's name, ORCID, institution, supervisor (when given) and PROSPERO ID in every email, anonymised data only, an opt-out line, no stock machine phrases, at most 40 emails a day, one reminder only after 14 days, one co-author, no email to a bounced or refusing address, no editor without a data policy (whatever kind of email is used), a reply only to a message that was read, and a cap on paper searches (4 in the sandbox, 8 live). Tools that check a count take turns, so parallel calls cannot slip past a rule.
+- Rules live in code, inside the tools: no links, the researcher's name, ORCID, institution, supervisor and PROSPERO ID (each when given; PROSPERO only registers health reviews) in every email, anonymised data only, an opt-out line, no stock machine phrases, at most 40 emails a day, one reminder only after 14 days, one co-author, no email to a bounced or refusing address, no editor without a data policy (whatever kind of email is used), a reply only to a message that was read, and a cap on paper searches (4 in the sandbox, 8 live). Tools that check a count take turns, so parallel calls cannot slip past a rule.
 - A run that ends without a decision is tried again in an hour, then handed to the researcher, so a failing paper never loops.
 - The agents read only the replies to their own emails. The Gmail token is stored encrypted (AES-GCM).
 - Downloads only from public addresses, every redirect checked, 25 MB at most.

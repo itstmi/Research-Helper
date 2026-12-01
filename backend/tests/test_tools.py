@@ -528,3 +528,17 @@ def test_data_files_of_every_accepted_kind_are_described(tmp_path):
     assert "unreadable" in describe_table(tmp_path / "d.dta")
     (tmp_path / "bad.xlsx").write_bytes(b"not a zip")
     assert "unreadable" in describe_table(tmp_path / "bad.xlsx")
+
+
+def test_an_email_for_an_unregistered_review_needs_no_prospero_id(tmp_path):
+    db = Database(tmp_path / "np.db")
+    researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789",
+                                   institution="Aga Khan University")
+    case = db.add_case(db.add_review(researcher, "Vitamin D in TB"), "10.5555/sandbox.001")
+    mail = SandboxMail(db, tmp_path / "files")
+    t = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
+    body = GOOD_BODY.replace(" (PROSPERO CRD42026000001)", "")
+    _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
+    from research_helper.tools import check_email
+    contact = db.list_contacts(case)[0]
+    assert not any("PROSPERO" in p for p in check_email(db, case, db.get_researcher_for_case(case), contact, "reminder", body))

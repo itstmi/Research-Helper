@@ -82,7 +82,8 @@ class Engine:
             f"Case id {case_id}. Paper origin: {case['origin']}. Reason for waking: {reason}. "
             f"Researcher: {researcher['name']}, "
             f"ORCID {researcher['orcid']}, {researcher['institution']}, supervisor {researcher['supervisor']}. "
-            f"Review: '{researcher['review_title']}', PROSPERO {researcher['prospero_id']}."
+            f"Review: '{researcher['review_title']}'"
+            + (f", PROSPERO {researcher['prospero_id']}." if researcher["prospero_id"] else ", not registered on PROSPERO.")
         )
         await self._run(self.runner, f"case-{case_id}", message, "orchestrator", reason,
                         review_id=case["review_id"], case_id=case_id)

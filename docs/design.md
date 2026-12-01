@@ -28,7 +28,7 @@ Rules live in the tools, not only in prompts, so a wrong agent decision is stopp
 - Contact only published professional addresses.
 - Cadence: one request, one reminder after 14 days, then a co-author, then the editor once. No more.
 - Daily email limit.
-- Each email carries the PROSPERO ID, ORCID and institution, a clear purpose, an opt-out line, and asks only for anonymised data.
+- Each email carries the researcher's name, ORCID and institution (and the PROSPERO ID and supervisor when given), a clear purpose, an opt-out line, and asks only for anonymised data.
 - No links or attachments in outgoing mail.
 - The researcher approves the first email.
 - Data is never changed. Legal papers (DUA) are never signed by an agent. Protocols are only what the researcher supplied.

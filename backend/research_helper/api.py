@@ -20,7 +20,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from research_helper import clock, config, sandbox_data
 from research_helper.db import Database
@@ -220,7 +220,13 @@ class Login(BaseModel):
 
 class NewReview(BaseModel):
     title: str = Field(min_length=5, max_length=200)
-    prospero_id: str = Field(pattern=r"^CRD\d{8,14}$")
+    # Optional: PROSPERO only registers reviews with a health outcome. When given it must look like one.
+    prospero_id: str | None = Field(default=None, pattern=r"^CRD\d{8,14}$")
+
+    @field_validator("prospero_id", mode="before")
+    @classmethod
+    def empty_is_none(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
     # topic: agents search for papers. dois: the researcher's included papers. marked: papers the researcher
     # has read and knows say "data available upon request".
     input_kind: Literal["topic", "dois", "marked"] = "dois"

@@ -280,3 +280,13 @@ def test_login_needs_the_human_check(api):
     assert again.get("/api/me").status_code == 401
     assert again.post("/api/login", json=login | {"turnstile_token": "ok"}).status_code == 200
     assert again.get("/api/me").status_code == 200
+
+
+def test_a_review_without_a_prospero_id_is_fine(client):
+    signup(client, "noprospero@uni.edu.pk")
+    plain = client.post("/api/reviews?mode=sandbox", json={"title": "Education review", "papers": 1})
+    empty = client.post("/api/reviews?mode=sandbox", json={"title": "Economics review", "prospero_id": " ", "papers": 1})
+    assert plain.status_code == 200 and empty.status_code == 200
+    reviews = {r["title"]: r for r in client.get("/api/reviews?mode=sandbox").json()}
+    assert reviews["Education review"]["prospero_id"] is None and reviews["Economics review"]["prospero_id"] is None
+    assert client.post("/api/reviews?mode=sandbox", json={"title": "Bad id review", "prospero_id": "12345"}).status_code == 422

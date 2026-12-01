@@ -371,13 +371,15 @@ async function newReviewPage() {
     el("button", { type: "button", "data-kind": "list", onclick: () => showKind("list") }, "A list of papers"));
   const form = el("form", { class: "stack" },
     el("label", {}, "Review title", el("input", { name: "title", required: true, minlength: 5, placeholder: "Vitamin D and treatment outcomes in pulmonary TB" })),
-    el("label", {}, "PROSPERO ID", el("input", { name: "prospero_id", required: true, placeholder: "CRD420260001234", pattern: "CRD\\d{8,14}" })),
+    el("label", {}, "PROSPERO ID (optional)", el("input", { name: "prospero_id", placeholder: "CRD420260001234", pattern: "CRD\\d{8,14}" }),
+      el("small", { class: "field-hint" }, "Only reviews with a health outcome can be registered on PROSPERO. If yours is not registered, leave this empty.")),
     switcher, topicFields, listFields, hint,
     el("div", { class: "row" }, el("button", { type: "submit" }, "Start review")));
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(form, async (data) => {
-      const body = { title: data.title, prospero_id: data.prospero_id };
+      const body = { title: data.title };
+      if (data.prospero_id.trim()) body.prospero_id = data.prospero_id.trim();
       if (kind === "topic") {
         Object.assign(body, { input_kind: "topic", topic: data.topic.trim(), paper_target: Number(data.paper_target) || 25 });
       } else {
@@ -535,7 +537,7 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
   const titles = titlesOf(cases);
   const recent = feed.events.filter((e) => RECENT_ACTIONS.has(e.action)).slice(-10).reverse();
   slots.sub.textContent = review
-    ? `${review.title}, PROSPERO ${review.prospero_id}, ${cases.length} papers`
+    ? `${review.title}${review.prospero_id ? `, PROSPERO ${review.prospero_id}` : ""}, ${cases.length} papers`
     : "No review yet. The numbers below fill in once you start one";
   slots.strip.replaceChildren(cases.length ? progressStrip(cases) : "");
   slots.cards.replaceChildren(
@@ -876,8 +878,9 @@ function checks(body) {
   const review = state.reviews.find((r) => r.id === state.reviewId) || {};
   const has = (v) => Boolean(v) && body.toLowerCase().includes(String(v).toLowerCase());
   return [
-    ["Review title", has(review.title)], ["PROSPERO ID", has(review.prospero_id)], ["Your ORCID", has(me.orcid)],
-    ["Your institution", has(me.institution)], ["Asks for anonymised data only", /anonymi/i.test(body)],
+    ["Review title", has(review.title)], ...(review.prospero_id ? [["PROSPERO ID", has(review.prospero_id)]] : []),
+    ["Your name", has(me.name)], ["Your ORCID", has(me.orcid)], ["Your institution", has(me.institution)],
+    ...(me.supervisor ? [["Your supervisor", has(me.supervisor)]] : []), ["Asks for anonymised data only", /anonymi/i.test(body)],
     ["Lets the author opt out", /not contact you again|opt out|no further/i.test(body)], ["No links", !/https?:\/\/|www\./i.test(body)],
   ];
 }
@@ -895,7 +898,7 @@ async function emailsPage() {
     sidePanel("Every email follows these rules",
       el("ul", { class: "rules" },
         el("li", {}, "You read and approve emails one by one, or all at once. After approving all, later ones follow the same pattern."),
-        el("li", {}, "Your name, ORCID, institution and PROSPERO ID are in the body."),
+        el("li", {}, "Your name, ORCID and institution are in the body, and your supervisor and PROSPERO ID when you gave them."),
         el("li", {}, "No links, so nothing looks like phishing."),
         el("li", {}, "One reminder after 14 days, then a co-author, then the editor once, only when the journal has a data policy."),
         el("li", {}, "An author who says no, or an address that bounces, is never written to again. The code stops it."))),

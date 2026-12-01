@@ -97,8 +97,9 @@ Write the email for this paper only, the way a busy researcher writes to a colle
 - Ask for the data this study actually collected: name its unit (farms, patients, students...), its groups or
   arms and the measures the methods describe, as the paper words them. Ask for the anonymised dataset with a short
   description of the columns. Never invent a variable the paper does not mention.
-- Must contain: the review title, the PROSPERO ID, the researcher's name, institution and ORCID (as a normal
-  signature), the supervisor's name when read_case gives one (for example "supervised by ..."), that only anonymised data is wanted, and the line
+- Must contain: the review title, the researcher's name, institution and ORCID (as a normal signature), the
+  PROSPERO ID only when read_case gives one (never mention PROSPERO otherwise), the supervisor's name when
+  read_case gives one (for example "supervised by ..."), that only anonymised data is wanted, and the line
   "If you prefer not to be contacted, reply 'no' and we will not contact you again."
 - Plain, warm and short: 90 to 160 words, short paragraphs, no lists or headings, no links, no attachments.
   Address the author by full name unless the paper shows a title. Use the researcher's own name to sign.
