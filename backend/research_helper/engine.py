@@ -80,9 +80,9 @@ class Engine:
         case = self.db.get_case(case_id)
         message = (
             f"Case id {case_id}. Paper origin: {case['origin']}. Reason for waking: {reason}. "
-            f"Researcher: {researcher['name']}, "
-            f"ORCID {researcher['orcid']}, {researcher['institution']}, supervisor {researcher['supervisor']}. "
-            f"Review: '{researcher['review_title']}'"
+            f"Researcher: {researcher['name']}, ORCID {researcher['orcid']}, {researcher['institution']}"
+            + (f", supervisor {researcher['supervisor']}. " if researcher["supervisor"] else ". ")
+            + f"Review: '{researcher['review_title']}'"
             + (f", PROSPERO {researcher['prospero_id']}." if researcher["prospero_id"] else ", not registered on PROSPERO.")
         )
         asked = self.db.get_setting(f"case_{case_id}_ask_more")
@@ -117,9 +117,12 @@ class Engine:
         """Mail that has arrived. A reply always gets read, whatever the case was waiting for."""
         arrived = {}
         for item in self.mail.fetch_new():
+            was_closed = self.db.get_case(item["case_id"])["state"] == "closed"
             self.db.update_case(item["case_id"], state="working", next_wake_at=self.db.now().isoformat(timespec="seconds"))
             self.db.log_event("mailbox", "reply_received", {"message_id": item["message_id"]}, case_id=item["case_id"])
-            arrived[item["case_id"]] = "a reply arrived"
+            if arrived.get(item["case_id"]) != "a reply arrived on a paper that was already closed":
+                arrived[item["case_id"]] = ("a reply arrived on a paper that was already closed" if was_closed
+                                            else "a reply arrived")
         return arrived
 
     async def tick(self):

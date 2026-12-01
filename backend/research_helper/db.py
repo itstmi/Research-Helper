@@ -678,11 +678,9 @@ class Database:
             conn.execute("DELETE FROM gmail_threads WHERE researcher_id = ?", (researcher_id,))
 
     def list_gmail_threads(self):
+        # Closed papers too: an author often answers weeks later, and that reply or file must not be lost.
         with self.connect() as conn:
-            rows = conn.execute(
-                "SELECT t.* FROM gmail_threads t JOIN cases c ON c.id = t.case_id "
-                "WHERE c.state != 'closed'"
-            ).fetchall()
+            rows = conn.execute("SELECT t.* FROM gmail_threads t JOIN cases c ON c.id = t.case_id").fetchall()
         return [dict(r) for r in rows]
 
     def mark_gmail_seen(self, thread_row_id, seen_ids):

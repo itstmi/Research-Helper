@@ -608,3 +608,29 @@ def test_real_data_files_pass_and_hidden_programs_do_not():
     assert "not data" in content_problem(".zip", zipped(page_dot_hta=b"<html>"))
     assert "not data" in content_problem(".zip", zipped(**{"run_dot_bat_dot_": b"echo"}))
     assert "program" in content_problem(".docx", zipped(word_dot_bin=b"MZ\x90\x00\x03"))
+
+
+def test_an_email_stopped_at_approval_does_not_count_as_sent(tools):
+    db, mail, t, case, researcher = tools
+    t["record_contact"](case, "ayesha.rahman@example.org", "corresponding", "Ayesha Rahman", "paper")
+    t["record_contact"](case, "imran.qureshi@example.org", "coauthor", "Imran Qureshi", "paper")
+    waiting = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)["message_id"]
+    # The researcher changes their institution before approving, so the waiting email no longer passes.
+    db.update_researcher(researcher, "Ayesha", "0000-0001-2345-6789", "King Edward Medical University", None)
+    outcome = approve_review(db, mail, researcher, db.get_case(case)["review_id"])
+    assert outcome["blocked"] == [waiting]
+    # Nothing left, so the request can be written again, and the co-author is not next yet.
+    early = t["send_email"](case, "imran.qureshi@example.org", "coauthor", "Data request",
+                            GOOD_BODY.replace("Dr Rahman", "Dr Qureshi").replace("Aga Khan", "King Edward Medical"))
+    assert "error" in early
+    again = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request",
+                            GOOD_BODY.replace("Aga Khan University", "King Edward Medical University"))
+    assert "error" not in again and again.get("message_id") != waiting
+
+
+def test_a_one_column_table_is_read(tmp_path):
+    from research_helper.files import describe_table
+    (tmp_path / "age.csv").write_text("age\n34\n51\n29\n")
+    (tmp_path / "age.tsv").write_text("age\n34\n")
+    assert describe_table(tmp_path / "age.csv")["row_count"] == 3
+    assert describe_table(tmp_path / "age.tsv")["columns"] == ["age"]

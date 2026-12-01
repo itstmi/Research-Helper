@@ -21,10 +21,13 @@ def prisma_report(db, review_id, researcher_id):
     rows = []
     # Every paper lands in exactly one box, so the flow always adds up:
     # papers = not asked + asked, asked = replied + no response, replied = the four reply outcomes.
-    # Not asked = data already public + no data offered + not contacted yet.
-    totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "requested": 0, "replied": 0,
-              "no_response": 0, "data_received": 0, "partial": 0, "refused": 0, "needs_researcher": 0,
-              "other_reply": 0}
+    # Not asked = data already public + no data offered + offered but no request could go out + not contacted yet.
+    # data_received counts every complete-looking delivery; data_matched is the part the data checker found complete.
+    # The step counts (reminders, co-authors, editors, bounced, follow-ups) are studies where that really happened.
+    totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "no_request": 0,
+              "requested": 0, "replied": 0, "no_response": 0, "data_received": 0, "data_matched": 0, "partial": 0,
+              "refused": 0, "needs_researcher": 0, "other_reply": 0,
+              "reminders": 0, "coauthors": 0, "editors": 0, "bounced": 0, "follow_ups": 0}
     # An investigator's reply: not a delivery failure, an out of office note, or the journal editor answering.
     substantive = lambda label: label not in ("bounce", "out_of_office", "editor_reply")
 
@@ -41,11 +44,24 @@ def prisma_report(db, review_id, researcher_id):
         replies = [e["detail"] for e in events if e["action"] == "reply_labelled"]
         verdict = case.get("data_check") or (checks[-1].get("verdict") if checks else None)
         note = ""
+        kinds = {m["kind"] for m in sent}
+        for kind, key in (("reminder", "reminders"), ("coauthor", "coauthors"), ("editor", "editors"),
+                          ("reply", "follow_ups")):
+            totals[key] += kind in kinds
+        totals["bounced"] += "bounce" in labels
         if not sent:
             totals["not_asked"] += 1
             if case["data_route"] == "found":
                 outcome = "data publicly available (link given, not requested)"
                 totals["data_public"] += 1
+            elif case["state"] == "closed" and case["data_route"] == "request":
+                # The paper offered data on request, but no email ever left: no working address, or closed.
+                by_team = any(e["action"] == "closed_by_researcher" for e in events)
+                outcome = ("data offered on request, closed by the review team before a request was sent" if by_team
+                           else "data offered on request, but no request could be sent (no working author address)")
+                totals["no_request"] += 1
+                decisions = [e["detail"].get("reason", "") for e in events if e["action"] == "decision"]
+                note = "" if by_team or not decisions else decisions[-1]
             elif case["state"] == "closed":
                 outcome = "not eligible (no public data and no offer on request)"
                 totals["not_eligible"] += 1
@@ -67,6 +83,7 @@ def prisma_report(db, review_id, researcher_id):
                     outcome = {"complete": "data received, checked against the paper",
                                "unclear": "data received, the review team must check it"}.get(verdict, "data received")
                     totals["data_received"] += 1
+                    totals["data_matched"] += verdict == "complete"
                 elif "refused" in labels:
                     outcome = "refused"
                     totals["refused"] += 1
@@ -94,22 +111,54 @@ def prisma_report(db, review_id, researcher_id):
             "note_by": "agent summary" if note else "",
         })
 
-    text = (
-        f"Of {totals['papers']} included studies, data were already publicly available for {totals['data_public']} "
-        f"(links recorded, not checked by the tool) and {totals['not_eligible']} offered no data. For studies that "
-        f"stated data were available on request, we contacted the study investigators by email to request "
-        f"anonymised individual participant data. "
-        f"Requests were sent for {totals['requested']} studies, with one reminder after 14 days, followed by a "
-        f"co-author and, where the journal had a data sharing policy, the editorial office. When an address no "
-        f"longer worked, a newer address of the same author or another listed author was used. When only part of "
-        f"the data arrived, the missing part was requested once more unless the investigators gave a reason. "
-        f"Investigators replied for {totals['replied']} studies. Complete data were received for "
-        f"{totals['data_received']} studies and partial data for {totals['partial']}. "
-        f"{totals['refused']} requests were declined, {totals['needs_researcher']} needed action by the review "
-        f"team (a data use agreement, a protocol or a decision), {totals['other_reply']} replied without a decision yet, and {totals['no_response']} "
-        f"received no response. "
-        f"Received files were stored unchanged with SHA-256 checksums. Correspondence was managed with "
-        f"Research Helper, an AI agent tool; the review team approved the emails before they were sent, one "
-        f"by one or for the whole review, and no data were generated or altered by AI."
-    )
+    text = methods_text(totals)
     return {"review": review, "totals": totals, "studies": rows, "methods_text": text}
+
+
+def _n(count, one, many):
+    return f"{count} {one if count == 1 else many}"
+
+
+def methods_text(t):
+    """The methods paragraph. Every sentence states only what the record shows: a step that never happened is
+    not described, and only data the checker found complete are called complete."""
+    studies = lambda count: _n(count, "study", "studies")
+    parts = [f"Of {studies(t['papers'])} included, data were already publicly available for {t['data_public']} "
+             f"(links recorded, not checked by the tool) and {t['not_eligible']} offered no data."]
+    if t["no_request"]:
+        parts.append(f"{studies(t['no_request']).capitalize()} offered data on request but could not be asked "
+                     f"(no working author address was found, or the review team closed the paper first).")
+    if t["requested"]:
+        parts.append(f"For studies that stated data were available on request, we contacted the study investigators "
+                     f"by email to request anonymised individual participant data. Requests were sent for "
+                     f"{studies(t['requested'])}.")
+        steps = []
+        if t["reminders"]:
+            steps.append(f"one reminder after 14 days was sent for {t['reminders']}")
+        if t["coauthors"]:
+            steps.append(f"a co-author was contacted for {t['coauthors']}")
+        if t["editors"]:
+            steps.append(f"the editorial office of a journal with a data sharing policy was contacted for {t['editors']}")
+        if steps:
+            joined = steps[0] if len(steps) == 1 else ", ".join(steps[:-1]) + " and " + steps[-1]
+            parts.append(f"Without a reply, {joined}.")
+        if t["bounced"]:
+            parts.append(f"For {t['bounced']}, an address no longer worked and a newer address of the same author or "
+                         f"another listed author was looked for.")
+        if t["follow_ups"]:
+            parts.append(f"Follow-up emails answering the investigators or asking for a missing part were sent for "
+                         f"{t['follow_ups']}.")
+        received = t["data_received"] + t["partial"]
+        parts.append(f"Investigators replied for {studies(t['replied'])}. Data were received for {studies(received)}"
+                     + (f": for {t['data_matched']} the tool's check found the units, rows and groups the paper "
+                        f"reports, {t['data_received'] - t['data_matched']} still need checking by the review team, "
+                        f"and {t['partial']} were partial." if received else "."))
+        parts.append(f"{t['refused']} requests were declined, {t['needs_researcher']} needed action by the review team "
+                     f"(a data use agreement, a protocol or a decision), {t['other_reply']} replied without a decision "
+                     f"yet, and {t['no_response']} received no response.")
+        if received:
+            parts.append("Received files were stored unchanged with SHA-256 checksums.")
+        parts.append("Correspondence was managed with Research Helper, an AI agent tool; the review team approved "
+                     "the emails before they were sent, one by one or for the whole review, and no data were "
+                     "generated or altered by AI.")
+    return " ".join(parts)

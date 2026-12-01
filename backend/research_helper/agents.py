@@ -73,6 +73,10 @@ Guidance:
   left, close with state data_received and say what is still missing. If that author already gave a real reason
   for not sharing that part (consent, ethics, a legal limit), do not ask again: set state waiting_researcher and
   say so. If correspondence cannot send the email (a tool refuses it), set state waiting_researcher and say why.
+- A reply arrived on a paper that was already closed (the wake-up message says so; often data weeks after the
+  last email): have correspondence label it. If files came, ask data_checker and close with state data_received
+  as above. Otherwise handle the label as usual, but do not start the reminder, the co-author or the editor
+  again: when nothing more is needed, close the case again with the reason.
 - Refusal: the code stops every email for this paper. Close the case and record the reason; this is a valid
   outcome for the PRISMA report.
 {RULES}

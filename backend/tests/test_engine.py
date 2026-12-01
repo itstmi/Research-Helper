@@ -296,3 +296,27 @@ def test_the_wake_message_always_carries_the_researchers_note(tmp_path):
     engine._run = fake_run
     asyncio.run(engine.wake(case, "a reply arrived"))
     assert "a reply arrived" in sent[0] and "still missing: the placebo group" in sent[0]
+
+
+def test_a_reply_on_a_closed_paper_says_so_and_the_wake_message_has_no_empty_supervisor(tmp_path):
+    db = Database(tmp_path / "closed.db")
+    researcher = db.add_researcher("cl@uni.edu.pk", "Cl", orcid="0000-0002-1825-0097", institution="AKU")
+    case = db.add_case(db.add_review(researcher, "R"), "10.1/cl")
+    db.update_case(case, state="closed", step="closed", next_wake_at=None)
+
+    class TwoReplies:
+        def fetch_new(self):
+            return [{"case_id": case, "message_id": 1}, {"case_id": case, "message_id": 2}]
+
+    engine = Engine.__new__(Engine)
+    engine.db, engine.mail, engine.runner = db, TwoReplies(), None
+    assert engine._deliver() == {case: "a reply arrived on a paper that was already closed"}
+    assert db.get_case(case)["state"] == "working"
+    sent = []
+
+    async def fake_run(runner, session, message, agent, reason, **kwargs):
+        sent.append(message)
+
+    engine._run = fake_run
+    asyncio.run(engine.wake(case, "a reply arrived"))
+    assert "supervisor" not in sent[0] and "AKU. Review: 'R'" in sent[0]

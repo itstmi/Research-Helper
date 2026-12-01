@@ -666,7 +666,8 @@ def check_email(db, case_id, researcher, contact, kind, body, message_id=None):
         if phrase in body.lower():
             problems.append(f"Rewrite in plain words, without: {phrase}")
 
-    messages = [m for m in db.list_messages(case_id) if m["id"] != message_id]
+    # An email a rule stopped at approval never left, so it does not count as sent: the agents may write it again.
+    messages = [m for m in db.list_messages(case_id) if m["id"] != message_id and m["status"] != "blocked"]
     contacts = {c["id"]: c for c in db.list_contacts(case_id)}
     # An author who said no, or an address that bounced, is closed in code.
     if any(m["direction"] == "in" and m["label"] == "refused" for m in messages) or \

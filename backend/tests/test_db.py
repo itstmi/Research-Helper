@@ -204,3 +204,54 @@ def test_report_dates_are_pakistan_dates_and_an_editor_reply_is_not_an_investiga
     db.add_message(case, "in", "From: editor@j.org\n\nWe will look into it.", status="labelled", label="editor_reply")
     totals = prisma_report(db, review, researcher)["totals"]
     assert totals["replied"] == 0 and totals["no_response"] == 1
+
+
+def test_gmail_threads_of_closed_papers_are_still_read(db):
+    researcher, _, case = make_case(db)
+    db.save_gmail_thread(case, researcher, "omar@uni.org", "t1", "<h1>", ["m1"])
+    db.update_case(case, state="closed", step="closed", next_wake_at=None)
+    # An author often sends the data weeks after the last email.
+    assert [row["thread_id"] for row in db.list_gmail_threads()] == ["t1"]
+
+
+def test_report_says_only_what_the_record_shows(tmp_path):
+    from research_helper.report import prisma_report
+    db = Database(tmp_path / "m.db")
+    researcher = db.add_researcher("m@uni.edu.pk", "M")
+    review = db.add_review(researcher, "Review", prospero_id="CRD42026000001")
+    # Offered on request, but no address was found and the paper closed: not a paper that offered nothing.
+    unreachable = db.add_case(review, "10.1/a")
+    db.update_case(unreachable, data_route="request", state="closed", step="closed")
+    db.log_event("orchestrator", "decision", {"decision": "Close", "reason": "No author address in any source."},
+                 case_id=unreachable)
+    nothing = db.add_case(review, "10.1/b")
+    db.update_case(nothing, data_route="none", state="closed", step="closed")
+    # Data arrived but nobody has checked it yet.
+    unchecked = db.add_case(review, "10.1/c")
+    db.update_case(unchecked, data_route="request", state="data_received")
+    db.add_message(unchecked, "out", "Dear", status="sent", subject="s", kind="request")
+    arrived = db.add_message(unchecked, "in", "Here it is", status="labelled", subject="re", label="data_sent")
+    db.add_file(unchecked, "d.csv", "abc", 3, "files/d.csv", message_id=arrived)
+    report = prisma_report(db, review, researcher)
+    t, rows = report["totals"], {row["doi"]: row for row in report["studies"]}
+    assert t["not_eligible"] == 1 and t["no_request"] == 1 and t["not_asked"] == 2
+    assert "no request could be sent" in rows["10.1/a"]["outcome"] and rows["10.1/a"]["note"]
+    assert rows["10.1/b"]["outcome"].startswith("not eligible")
+    assert t["data_received"] == 1 and t["data_matched"] == 0
+    text = report["methods_text"]
+    assert "1 offered no data" in text and "could not be asked" in text
+    assert "1 still need checking" in text and "Complete data" not in text
+    # No reminder, co-author or editor email went out, so the text does not say they did.
+    assert "reminder" not in text and "co-author" not in text and "editorial" not in text
+
+
+def test_methods_text_names_the_steps_that_happened():
+    from research_helper.report import methods_text
+    totals = {"papers": 3, "not_asked": 0, "data_public": 0, "not_eligible": 0, "no_request": 0, "requested": 3,
+              "replied": 1, "no_response": 2, "data_received": 1, "data_matched": 1, "partial": 0, "refused": 0,
+              "needs_researcher": 0, "other_reply": 0, "reminders": 2, "coauthors": 1, "editors": 0, "bounced": 0,
+              "follow_ups": 0}
+    text = methods_text(totals)
+    assert "one reminder after 14 days was sent for 2 and a co-author was contacted for 1." in text
+    assert "editorial" not in text and "for 1 the tool's check found" in text
+    assert "Requests were sent for 3 studies" in text

@@ -37,6 +37,8 @@ Five agents with Google ADK (paper finder, orchestrator, contact finder, corresp
 
 ## Running it
 
+These steps show how the prototype is set up, so judges can follow the code. Running or hosting it needs written permission (see LICENSE).
+
 Backend (Python 3.14):
 
 ```

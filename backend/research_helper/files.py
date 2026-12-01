@@ -170,7 +170,11 @@ def _describe_bytes(name, content, max_rows):
         return _describe_json(text, max_rows)
     if extension in TEXT_EXTENSIONS and not _looks_like_table(text):
         return {"text": text[:4000]}
-    dialect = csv.Sniffer().sniff(text[:2048], delimiters=",\t;")
+    try:
+        dialect = csv.Sniffer().sniff(text[:2048], delimiters=",\t;")
+    except csv.Error:
+        # A table with one column has no delimiter to find.
+        dialect = csv.excel_tab if extension == ".tsv" else csv.excel
     rows = list(csv.reader(io.StringIO(text), dialect))
     return _summarise(rows, max_rows)
 
