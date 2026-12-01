@@ -254,7 +254,8 @@ def test_researcher_deletes_their_account_and_everything_in_it(api):
     assert not db_file.exists() and not (api.config.SANDBOX_DIR / f"researcher_{me['id']}_files").exists()
     assert me["id"] not in api.SANDBOXES
     # Logging in again is not possible, and the other researcher keeps everything.
-    assert me_client.post("/api/login", json={"email": "leaving@uni.edu.pk", "password": "a long enough password"}).status_code == 401
+    assert me_client.post("/api/login", json={"email": "leaving@uni.edu.pk", "password": "a long enough password",
+                                                 "turnstile_token": "ok"}).status_code == 401
     assert [r["id"] for r in stays.get("/api/reviews?mode=sandbox").json()] == [kept.json()["id"]]
 
 
@@ -266,3 +267,16 @@ def test_a_new_sandbox_review_keeps_the_clock_while_another_review_is_at_work(cl
     db.skip_time(500)
     client.post("/api/reviews?mode=sandbox", json={"title": "Second", "prospero_id": "CRD420260001234", "papers": 1})
     assert db.get_setting("clock_offset_hours") not in ("0", None)
+
+
+def test_login_needs_the_human_check(api):
+    from fastapi.testclient import TestClient
+    first = TestClient(api.app, base_url="https://testserver")
+    signup(first, "human.login@uni.edu.pk")
+    login = {"email": "human.login@uni.edu.pk", "password": "a long enough password"}
+    again = TestClient(api.app, base_url="https://testserver")
+    assert again.post("/api/login", json=login).status_code == 422
+    assert again.post("/api/login", json=login | {"turnstile_token": "bot"}).status_code == 400
+    assert again.get("/api/me").status_code == 401
+    assert again.post("/api/login", json=login | {"turnstile_token": "ok"}).status_code == 200
+    assert again.get("/api/me").status_code == 200

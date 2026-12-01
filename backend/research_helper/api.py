@@ -215,6 +215,7 @@ class Profile(BaseModel):
 class Login(BaseModel):
     email: str = Field(pattern=EMAIL_PATTERN, max_length=254)
     password: str = Field(max_length=128)
+    turnstile_token: str = Field(min_length=1, max_length=4096)
 
 
 class NewReview(BaseModel):
@@ -275,7 +276,10 @@ async def signup(data: Signup, request: Request, response: Response):
 
 
 @app.post("/api/login")
-def login(data: Login, request: Request, response: Response):
+async def login(data: Login, request: Request, response: Response):
+    # The human check comes first, so a bot never reaches the password check or the attempt counter.
+    if not await turnstile_ok(data.turnstile_token, client_ip(request)):
+        raise HTTPException(400, "The human check failed. Reload the page and try again.")
     key = (client_ip(request), data.email.lower())
     attempts = [t for t in failed_logins.get(key, []) if t > time.time() - 900]
     if len(attempts) >= 5:
@@ -284,7 +288,8 @@ def login(data: Login, request: Request, response: Response):
     try:
         if not researcher or not researcher["password_hash"]:
             raise VerifyMismatchError
-        hasher.verify(researcher["password_hash"], data.password)
+        # Argon2 is slow on purpose; it runs off the event loop so other requests are not held up.
+        await asyncio.to_thread(hasher.verify, researcher["password_hash"], data.password)
     except VerifyMismatchError:
         failed_logins[key] = attempts + [time.time()]
         raise HTTPException(401, "Email or password is wrong")

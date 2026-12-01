@@ -187,22 +187,57 @@ function passwordField(name, autocomplete, extra = {}) {
   return { input, box: el("span", { class: "secret" }, input, eye) };
 }
 
+// Cloudflare Turnstile, the "are you human" check on the login and sign-up forms. Every token is used once.
+function humanCheck() {
+  const box = el("div", { class: "human-check" });
+  let widget = null;
+  const render = () => {
+    if (!box.isConnected) return;
+    if (window.turnstile) widget = window.turnstile.render(box, { sitekey: TURNSTILE_SITEKEY, theme: "dark" });
+    else setTimeout(render, 300);
+  };
+  const token = () => {
+    const value = window.turnstile && widget !== null ? window.turnstile.getResponse(widget) : "";
+    if (!value) throw new Error("Please complete the human check first.");
+    return value;
+  };
+  const reset = () => { if (window.turnstile && widget !== null) window.turnstile.reset(widget); };
+  return { box, render, token, reset };
+}
+
+// Sends a form with a fresh human check, then clears the check so a second try gets a new one.
+async function withHumanCheck(check, data, send) {
+  data.turnstile_token = check.token();
+  try { await send(data); } finally { check.reset(); }
+}
+
+// Under the ORCID field: where to get one, for researchers who do not have it yet.
+const orcidHint = () => el("small", { class: "field-hint" }, "No ORCID iD yet? ",
+  el("a", { href: "https://orcid.org/register", target: "_blank", rel: "noopener" }, "Register at orcid.org"),
+  ", then enter it here.");
+
 function loginForm() {
+  const check = humanCheck();
   const password = passwordField("password", "current-password");
   const form = el("form", { class: "stack" },
     el("label", {}, "Email", el("input", { name: "email", type: "email", required: true, autocomplete: "username" })),
     el("label", {}, "Password", password.box),
+    check.box,
     el("div", { class: "row" }, el("button", { type: "submit" }, "Log in"), el("a", { href: "#/signup" }, "Create an account")),
   );
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    submitting(form, async (data) => { await api("/api/login", { method: "POST", body: data }); await start(); });
+    submitting(form, async (data) => {
+      await withHumanCheck(check, data, (body) => api("/api/login", { method: "POST", body }));
+      await start();
+    });
   });
+  form.renderCheck = check.render;
   return form;
 }
 
 function signupForm() {
-  const human = el("div", { class: "human-check" });
+  const check = humanCheck();
   const password = passwordField("password", "new-password", { minlength: 15 });
   const counter = el("span", { class: "counter", "aria-live": "polite" }, "0 of 15");
   password.input.addEventListener("input", () => {
@@ -215,35 +250,23 @@ function signupForm() {
       el("label", {}, "Full name", el("input", { name: "name", required: true, autocomplete: "name" })),
       el("label", {}, el("span", { class: "label-row" }, "Password", counter), password.box)),
     el("label", {}, "University email", el("input", { name: "email", type: "email", required: true, autocomplete: "email" })),
-    el("div", { class: "two" },
-      el("label", {}, "ORCID", el("input", { name: "orcid", required: true, placeholder: "0000-0002-1825-0097", pattern: "\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]" })),
+    el("div", { class: "two top" },
+      el("label", {}, "ORCID", el("input", { name: "orcid", required: true, placeholder: "0000-0002-1825-0097", pattern: "\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]" }), orcidHint()),
       el("label", {}, "Institution", el("input", { name: "institution", required: true }))),
     el("div", { class: "two" },
       el("label", {}, "Supervisor (optional)", el("input", { name: "supervisor" })),
       el("label", {}, "Access code", el("input", { name: "access_code", required: true, autocomplete: "off", placeholder: "From the team" }))),
-    human,
+    check.box,
     el("div", { class: "row" }, el("button", { type: "submit" }, "Create account"), el("a", { href: "#/login" }, "I already have an account")),
   );
-  let widget = null;
-  const renderCheck = () => {
-    if (!human.isConnected) return;
-    if (window.turnstile) widget = window.turnstile.render(human, { sitekey: TURNSTILE_SITEKEY, theme: "dark" });
-    else setTimeout(renderCheck, 300);
-  };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(form, async (data) => {
-      data.turnstile_token = window.turnstile && widget !== null ? window.turnstile.getResponse(widget) : "";
-      if (!data.turnstile_token) throw new Error("Please complete the human check first.");
-      try {
-        await api("/api/signup", { method: "POST", body: data });
-      } finally {
-        if (window.turnstile && widget !== null) window.turnstile.reset(widget);
-      }
+      await withHumanCheck(check, data, (body) => api("/api/signup", { method: "POST", body }));
       await start();
     });
   });
-  form.renderCheck = renderCheck;
+  form.renderCheck = check.render;
   return form;
 }
 
@@ -255,8 +278,9 @@ function authPage(side) {
   const art = document.getElementById("art").content.cloneNode(true);
   const story = el("div", { class: "story" }, el("h1", {}), el("p", {}));
   const signup = signupForm();
+  const login = loginForm();
   const front = el("div", { class: "face front" },
-    el("h2", {}, "Log in"), el("p", { class: "lead" }, "Pick up where your agents left off."), loginForm());
+    el("h2", {}, "Log in"), el("p", { class: "lead" }, "Pick up where your agents left off."), login);
   const back = el("div", { class: "face back" },
     el("h2", {}, "Create your account"), el("p", { class: "lead" }, "Takes a minute. Use your university email."), signup);
   const go = (target) => () => { location.hash = `#/${target}`; };
@@ -267,6 +291,7 @@ function authPage(side) {
     el("div", { class: "auth-side" }, story, el("div", { class: "art" }, art)),
     el("div", { class: "auth-card" }, switcher, el("div", { class: "flip" }, el("div", { class: "flip-inner" }, front, back))));
   show(page);
+  login.renderCheck();
   signup.renderCheck();
   flipTo(page, side, true);
 }
