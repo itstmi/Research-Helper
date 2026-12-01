@@ -76,7 +76,7 @@ export const GUIDES = {
     title: "Account",
     lead: "Who the agents write as and the mailbox they write from",
     parts: [
-      ["Your details", "Your name, ORCID and institution, and your supervisor when you give one, go into every request so authors can see a real researcher is asking. The code refuses an email without them"],
+      ["Your details", "Your name, ORCID and institution, and your supervisor when you give one, go into every request so authors can see a real researcher is asking. The code refuses an email without them. The last digit of an ORCID iD is a check digit, so a mistyped iD is caught when you save it"],
       ["Edit details", "Change your name, ORCID, institution or supervisor and press Save. Every new email uses the saved details. Your email is your login and stays the same"],
       ["Mailbox", "Connect Gmail so approved emails go out from your own address. The agents read only the replies to their own requests and you can disconnect any time. The key Google gives us is stored encrypted"],
       ["Notes to you", "When a paper needs you or data arrives, a short note goes from your Gmail to your own address. Nobody else gets it"],

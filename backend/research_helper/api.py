@@ -193,21 +193,44 @@ def owned_review(space, review_id, researcher):
 EMAIL_PATTERN = r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,}$"
 
 
-class Signup(BaseModel):
+ORCID_PATTERN = r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$"
+
+
+def orcid_checksum_ok(orcid):
+    """The last character of an ORCID iD is a check digit (ISO 7064 MOD 11-2), so most typing mistakes are caught.
+    It does not prove the iD belongs to the person."""
+    digits = orcid.replace("-", "")
+    total = 0
+    for char in digits[:15]:
+        total = (total + int(char)) * 2
+    result = (12 - total % 11) % 11
+    return digits[15] == ("X" if result == 10 else str(result))
+
+
+class OrcidField(BaseModel):
+    orcid: str = Field(pattern=ORCID_PATTERN)
+
+    @field_validator("orcid")
+    @classmethod
+    def real_check_digit(cls, value):
+        if not orcid_checksum_ok(value):
+            raise ValueError("This ORCID iD has a typing mistake: its last digit does not match")
+        return value
+
+
+class Signup(OrcidField):
     email: str = Field(pattern=EMAIL_PATTERN, max_length=254)
     password: str = Field(min_length=15, max_length=128)
     name: str = Field(min_length=2, max_length=100)
-    orcid: str = Field(pattern=r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
     institution: str = Field(min_length=2, max_length=150)
     supervisor: str = Field(default="", max_length=100)
     access_code: str = Field(min_length=1, max_length=200)
     turnstile_token: str = Field(min_length=1, max_length=4096)
 
 
-class Profile(BaseModel):
+class Profile(OrcidField):
     # The same rules as at signup. The email is the login, so it is not changed here.
     name: str = Field(min_length=2, max_length=100)
-    orcid: str = Field(pattern=r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
     institution: str = Field(min_length=2, max_length=150)
     supervisor: str = Field(default="", max_length=100)
 

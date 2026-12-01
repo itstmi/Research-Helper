@@ -211,6 +211,21 @@ async function withHumanCheck(check, data, send) {
   try { await send(data); } finally { check.reset(); }
 }
 
+// The last character of an ORCID iD is a check digit (ISO 7064 MOD 11-2), so a mistyped iD is caught here.
+// The server checks it again.
+function orcidLooksRight(orcid) {
+  const digits = orcid.replaceAll("-", "");
+  if (!/^\d{15}[\dX]$/.test(digits)) return false;
+  let total = 0;
+  for (const char of digits.slice(0, 15)) total = (total + Number(char)) * 2;
+  const result = (12 - (total % 11)) % 11;
+  return digits[15] === (result === 10 ? "X" : String(result));
+}
+
+function checkOrcid(orcid) {
+  if (!orcidLooksRight(orcid.trim())) throw new Error("This ORCID iD has a typing mistake: please check it against your ORCID record.");
+}
+
 // Under the ORCID field: where to get one, for researchers who do not have it yet.
 const orcidHint = () => el("small", { class: "field-hint" }, "No ORCID iD yet? ",
   el("a", { href: "https://orcid.org/register", target: "_blank", rel: "noopener" }, "Register at orcid.org"),
@@ -249,7 +264,8 @@ function signupForm() {
     el("div", { class: "two" },
       el("label", {}, "Full name", el("input", { name: "name", required: true, autocomplete: "name" })),
       el("label", {}, el("span", { class: "label-row" }, "Password", counter), password.box)),
-    el("label", {}, "University email", el("input", { name: "email", type: "email", required: true, autocomplete: "email" })),
+    el("label", {}, "Email", el("input", { name: "email", type: "email", required: true, autocomplete: "email" }),
+      el("small", { class: "field-hint" }, "This is your login. Emails to authors go from the Google account you connect later on the Account page; a university account earns the most trust.")),
     el("div", { class: "two top" },
       el("label", {}, "ORCID", el("input", { name: "orcid", required: true, placeholder: "0000-0002-1825-0097", pattern: "\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]" }), orcidHint()),
       el("label", {}, "Institution", el("input", { name: "institution", required: true }))),
@@ -262,6 +278,7 @@ function signupForm() {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     submitting(form, async (data) => {
+      checkOrcid(data.orcid);
       await withHumanCheck(check, data, (body) => api("/api/signup", { method: "POST", body }));
       await start();
     });
@@ -282,7 +299,7 @@ function authPage(side) {
   const front = el("div", { class: "face front" },
     el("h2", {}, "Log in"), el("p", { class: "lead" }, "Pick up where your agents left off."), login);
   const back = el("div", { class: "face back" },
-    el("h2", {}, "Create your account"), el("p", { class: "lead" }, "Takes a minute. Use your university email."), signup);
+    el("h2", {}, "Create your account"), el("p", { class: "lead" }, "Takes a minute."), signup);
   const go = (target) => () => { location.hash = `#/${target}`; };
   const switcher = el("div", { class: "switcher", role: "group", "aria-label": "Log in or sign up" },
     el("button", { type: "button", "data-side": "login", onclick: go("login") }, "Log in"),
@@ -1140,6 +1157,7 @@ function profilePanel(m, initials, saved = false) {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       submitting(form, async (data) => {
+        checkOrcid(data.orcid);
         const result = await api("/api/me", { method: "POST", body: data });
         state.me = result.researcher;
         panel.replaceWith(profilePanel(state.me, initialsOf(state.me.name), true));

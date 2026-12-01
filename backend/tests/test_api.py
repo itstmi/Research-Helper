@@ -158,12 +158,15 @@ def test_account_details_can_be_edited(client):
     signup(client, "edit@uni.edu.pk")
     bad = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "1234", "institution": "AKU"})
     assert bad.status_code == 422
-    saved = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "0000-0002-1825-009X",
+    # Right shape, wrong last digit: a mistyped ORCID iD.
+    typo = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "0000-0002-1825-0098", "institution": "AKU"})
+    assert typo.status_code == 422
+    saved = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "0000-0002-1694-233X",
                                          "institution": "Aga Khan University", "supervisor": " Dr Saima "})
     assert saved.status_code == 200
     me = client.get("/api/me").json()["researcher"]
     assert (me["name"], me["orcid"], me["institution"], me["supervisor"], me["email"]) == (
-        "Ayesha Khan", "0000-0002-1825-009X", "Aga Khan University", "Dr Saima", "edit@uni.edu.pk")
+        "Ayesha Khan", "0000-0002-1694-233X", "Aga Khan University", "Dr Saima", "edit@uni.edu.pk")
     # The sandbox copy follows on the next request.
     client.get("/api/reviews?mode=sandbox")
     from research_helper import api
