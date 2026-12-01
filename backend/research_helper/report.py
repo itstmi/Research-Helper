@@ -150,7 +150,8 @@ def methods_text(t):
             steps.append(f"the editorial office of a journal with a data sharing policy was contacted for {t['editors']}")
         if steps:
             joined = steps[0] if len(steps) == 1 else ", ".join(steps[:-1]) + " and " + steps[-1]
-            parts.append(f"Without a reply, {joined}.")
+            # Neutral on purpose: a co-author is also written to at once when an address bounced.
+            parts.append(f"As follow-up steps, {joined}.")
         if t["bounced"]:
             parts.append(f"For {t['bounced']}, an address no longer worked and a newer address of the same author or "
                          f"another listed author was looked for.")
@@ -160,9 +161,10 @@ def methods_text(t):
         received = t["data_received"] + t["partial"]
         parts.append(f"Investigators replied for {studies(t['replied'])}. Data were received for {studies(received)}"
                      + (f": for {t['data_matched']} the tool's check found the units, rows and groups the paper "
-                        f"reports, {t['data_received'] - t['data_matched']} still need checking by the review team, "
-                        f"and {t['partial']} were partial." if received else "."))
-        parts.append(f"{t['refused']} requests were declined, {t['needs_researcher']} needed action by the review team "
+                        f"reports, {_n(t['data_received'] - t['data_matched'], 'still needs', 'still need')} checking "
+                        f"by the review team, and {_n(t['partial'], 'was', 'were')} partial." if received else "."))
+        parts.append(f"{_n(t['refused'], 'request was', 'requests were')} declined, "
+                     f"{t['needs_researcher']} needed action by the review team "
                      f"(a data use agreement, a protocol or a decision), {t['other_reply']} replied without a decision "
                      f"yet, and {t['no_response']} received no response.")
         if received:

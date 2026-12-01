@@ -240,7 +240,7 @@ def test_report_says_only_what_the_record_shows(tmp_path):
     assert t["data_received"] == 1 and t["data_matched"] == 0
     text = report["methods_text"]
     assert "1 offered no data" in text and "could not be asked" in text
-    assert "1 still need checking" in text and "Complete data" not in text
+    assert "1 still needs checking" in text and "Complete data" not in text
     # No reminder, co-author or editor email went out, so the text does not say they did.
     assert "reminder" not in text and "co-author" not in text and "editorial" not in text
 
@@ -253,6 +253,7 @@ def test_methods_text_names_the_steps_that_happened():
               "needs_researcher": 0, "other_reply": 0, "reminders": 2, "coauthors": 1, "editors": 0, "bounced": 0,
               "follow_ups": 0}
     text = methods_text(totals)
-    assert "one reminder after 14 days was sent for 2 and a co-author was contacted for 1." in text
+    assert "As follow-up steps, one reminder after 14 days was sent for 2 and a co-author was contacted for 1." in text
+    assert "Without a reply" not in text and "0 requests were declined" in text
     assert "editorial" not in text and "for 1 the tool's check found" in text
     assert "Requests were sent for 3 studies" in text
