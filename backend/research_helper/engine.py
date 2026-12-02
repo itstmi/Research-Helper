@@ -84,7 +84,8 @@ class Engine:
             f"Researcher: {researcher['name']}, ORCID {researcher['orcid']}, {researcher['institution']}"
             + (f", supervisor {researcher['supervisor']}. " if researcher["supervisor"] else ". ")
             + f"Review: '{researcher['review_title']}'"
-            + (f", PROSPERO {researcher['prospero_id']}." if researcher["prospero_id"] else ", not registered on PROSPERO.")
+            # No ID means nothing is said: the review itself is not the agents' business, only the data request.
+            + (f", PROSPERO {researcher['prospero_id']}." if researcher["prospero_id"] else ".")
         )
         asked = self.db.get_setting(case_key(case_id, "ask_more"))
         if asked:
