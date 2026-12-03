@@ -374,3 +374,44 @@ def test_logins_are_logged_without_the_full_email(api, caplog):
     assert any(line.startswith("login failed email=l***@uni.edu.pk") for line in lines)
     assert any(line.startswith("login ok researcher=") for line in lines)
     assert not any("logged.login" in line or "password" in line for line in lines)
+
+
+def test_changing_the_password_logs_out_other_devices(api):
+    from fastapi.testclient import TestClient
+    me = TestClient(api.app, base_url="https://testserver")
+    signup(me, "change.pw@uni.edu.pk")
+    other = TestClient(api.app, base_url="https://testserver")
+    old = {"email": "change.pw@uni.edu.pk", "password": "a long enough password", "turnstile_token": "ok"}
+    assert other.post("/api/login", json=old).status_code == 200
+    new = "a brand new long password"
+    assert me.post("/api/me/password", json={"current_password": "wrong one", "new_password": new}).status_code == 400
+    assert me.post("/api/me/password", json={"current_password": old["password"], "new_password": "short"}).status_code == 422
+    same = {"current_password": old["password"], "new_password": old["password"]}
+    assert me.post("/api/me/password", json=same).status_code == 400
+    assert me.post("/api/me/password", json={"current_password": old["password"], "new_password": new}).status_code == 200
+    assert me.get("/api/me").status_code == 200
+    assert other.get("/api/me").status_code == 401
+    fresh = TestClient(api.app, base_url="https://testserver")
+    assert fresh.post("/api/login", json=old).status_code == 401
+    assert fresh.post("/api/login", json=old | {"password": new}).status_code == 200
+
+
+def test_admin_reset_script_sets_a_new_password(api, monkeypatch, capsys):
+    import importlib.util
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    me = TestClient(api.app, base_url="https://testserver")
+    signup(me, "forgot.pw@uni.edu.pk")
+    researcher_id = me.get("/api/me").json()["researcher"]["id"]
+    path = Path(__file__).resolve().parent.parent / "scripts" / "reset_password.py"
+    spec = importlib.util.spec_from_file_location("reset_password", path)
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    answers = iter(["a reset password from admin", "a reset password from admin"])
+    monkeypatch.setattr(script, "getpass", lambda prompt="": next(answers))
+    monkeypatch.setattr(script.sys, "argv", ["reset_password.py", str(researcher_id)])
+    script.main()
+    assert "Password changed" in capsys.readouterr().out
+    assert me.get("/api/me").status_code == 401
+    login = {"email": "forgot.pw@uni.edu.pk", "password": "a reset password from admin", "turnstile_token": "ok"}
+    assert TestClient(api.app, base_url="https://testserver").post("/api/login", json=login).status_code == 200

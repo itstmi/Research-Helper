@@ -341,6 +341,11 @@ class Database:
         with self.connect() as conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
 
+    def set_password(self, researcher_id, password_hash):
+        with self.connect() as conn:
+            conn.execute("UPDATE researchers SET password_hash = ? WHERE id = ?", (password_hash, researcher_id))
+            conn.execute("DELETE FROM sessions WHERE researcher_id = ?", (researcher_id,))
+
     def list_reviews(self, researcher_id):
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM reviews WHERE researcher_id = ? ORDER BY id DESC",

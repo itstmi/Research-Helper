@@ -221,6 +221,7 @@ function loginForm() {
     el("label", {}, "Password", password.box),
     check.box,
     el("div", { class: "row" }, el("button", { type: "submit" }, "Log in"), el("a", { href: "#/signup" }, "Create an account")),
+    el("p", { class: "muted small" }, "Forgot your password? Write to ", el("a", { href: "mailto:info@faahtech.pk" }, "info@faahtech.pk"), " from the email you log in with."),
   );
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1165,8 +1166,33 @@ async function accountPage(query = "") {
       location.hash = "#/login";
       route();
     } }, "Log out")),
+    passwordPanel(),
     deletePanel(m),
   ], side, "account"));
+}
+
+function passwordPanel() {
+  const result = el("p", { class: "muted small", role: "status" });
+  const form = el("form", { class: "stack" },
+    el("label", {}, "Current password", passwordField("current_password", "current-password", { maxlength: 128 }).box),
+    el("label", {}, "New password", passwordField("new_password", "new-password", { minlength: 15, maxlength: 128 }).box,
+      el("span", { class: "muted small" }, "At least 15 characters. A short sentence is easy to remember")),
+    el("label", {}, "New password again", passwordField("again", "new-password", { minlength: 15, maxlength: 128 }).box),
+    el("div", { class: "row actions" }, el("button", { type: "submit" }, "Change password"), result));
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    result.textContent = "";
+    submitting(form, async ({ current_password, new_password, again }) => {
+      if (new_password !== again) throw new Error("The two new passwords do not match");
+      await api("/api/me/password", { method: "POST", body: { current_password, new_password } });
+      form.reset();
+      result.textContent = "Password changed. You are logged out everywhere else.";
+    });
+  });
+  return el("details", { class: "panel password-zone" },
+    el("summary", {}, "Change password"),
+    el("p", { class: "muted small" }, "Forgot your password? Write to ", el("a", { href: "mailto:info@faahtech.pk" }, "info@faahtech.pk"), " from the email you log in with and we set a new one for you."),
+    form);
 }
 
 function deletePanel(m) {

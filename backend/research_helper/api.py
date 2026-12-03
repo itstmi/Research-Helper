@@ -314,15 +314,19 @@ async def signup(data: Signup, request: Request, response: Response):
     return {"ok": True}
 
 
+def recent_failures(key):
+    cutoff = time.time() - 900
+    for old in [k for k, times in failed_logins.items() if not times or times[-1] <= cutoff]:
+        failed_logins.pop(old, None)
+    return [t for t in failed_logins.get(key, []) if t > cutoff]
+
+
 @app.post("/api/login")
 async def login(data: Login, request: Request, response: Response):
     if not await turnstile_ok(data.turnstile_token, client_ip(request)):
         raise HTTPException(400, "The human check failed. Reload the page and try again.")
     key = (client_ip(request), data.email.lower())
-    cutoff = time.time() - 900
-    for old in [k for k, times in failed_logins.items() if not times or times[-1] <= cutoff]:
-        failed_logins.pop(old, None)
-    attempts = [t for t in failed_logins.get(key, []) if t > cutoff]
+    attempts = recent_failures(key)
     if len(attempts) >= 5:
         security_log.warning("login blocked email=%s ip=%s", masked(data.email), key[0])
         raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
@@ -365,6 +369,39 @@ def update_me(data: Profile, researcher=Depends(current_researcher)):
     live_db.update_researcher(researcher["id"], name, data.orcid, institution, supervisor or None)
     live_db.log_event("researcher", "profile_updated", {"fields": ["name", "orcid", "institution", "supervisor"]})
     return {"researcher": live_db.get_researcher(researcher["id"])}
+
+
+class ChangePassword(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=15, max_length=128)
+
+
+@app.post("/api/me/password")
+async def change_password(data: ChangePassword, request: Request, response: Response,
+                          researcher=Depends(current_researcher)):
+    key = (client_ip(request), researcher["email"].lower())
+    attempts = recent_failures(key)
+    if len(attempts) >= 5:
+        security_log.warning("password change blocked researcher=%s ip=%s", researcher["id"], key[0])
+        raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
+    stored = live_db.get_researcher_by_email(researcher["email"])
+    try:
+        if not stored["password_hash"]:
+            raise VerifyMismatchError
+        await asyncio.to_thread(hasher.verify, stored["password_hash"], data.current_password)
+    except VerifyMismatchError:
+        failed_logins[key] = attempts + [time.time()]
+        security_log.warning("password change failed researcher=%s ip=%s attempt=%d", researcher["id"], key[0],
+                             len(attempts) + 1)
+        raise HTTPException(400, "Your current password is wrong")
+    if data.new_password == data.current_password:
+        raise HTTPException(400, "Pick a new password that is different from the current one")
+    new_hash = await asyncio.to_thread(hasher.hash, data.new_password)
+    live_db.set_password(researcher["id"], new_hash)
+    failed_logins.pop(key, None)
+    start_session(response, researcher["id"])
+    security_log.info("password changed researcher=%s ip=%s", researcher["id"], key[0])
+    return {"ok": True}
 
 
 class DeleteAccount(BaseModel):

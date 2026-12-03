@@ -518,6 +518,10 @@ label.check input { width: 18px; height: 18px; margin: 2px 0 0; padding: 0; acce
 .statement.asked { white-space: pre-wrap; }
 .row.actions.no-print { margin: 4px 0 18px; }
 
+.password-zone { margin-top: 28px; }
+.password-zone summary { cursor: pointer; font-weight: 700; }
+.password-zone .secret { max-width: 420px; }
+.password-zone + .danger-zone { margin-top: 16px; }
 .danger-zone { margin-top: 28px; border-color: #e7a08a55; }
 .danger-zone summary { cursor: pointer; color: var(--warn); font-weight: 700; }
 .danger-zone p { color: var(--muted); }
