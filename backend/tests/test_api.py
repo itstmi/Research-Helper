@@ -415,3 +415,17 @@ def test_admin_reset_script_sets_a_new_password(api, monkeypatch, capsys):
     assert me.get("/api/me").status_code == 401
     login = {"email": "forgot.pw@uni.edu.pk", "password": "a reset password from admin", "turnstile_token": "ok"}
     assert TestClient(api.app, base_url="https://testserver").post("/api/login", json=login).status_code == 200
+
+
+def test_the_first_load_has_every_run_and_later_polls_only_the_newest(client, api):
+    signup(client, "many.runs@uni.edu.pk")
+    review_id = client.post("/api/reviews?mode=sandbox", json={"title": "Sandbox review", "prospero_id": "CRD420260001234",
+                                                               "papers": 1}).json()["id"]
+    db = api.sandbox_for(client.get("/api/me").json()["researcher"]["id"]).db
+    for n in range(45):
+        run = db.start_run("orchestrator", f"wake {n}", "Case id 1", review_id=review_id)
+        db.add_run_step(run, "orchestrator", "says", None, f"step {n}")
+    first = client.get(f"/api/reviews/{review_id}/runs?mode=sandbox").json()["runs"]
+    assert len(first) >= 45 and first[0]["reason"] == "wake 0"
+    step_id = first[-1]["steps"][-1]["id"]
+    assert len(client.get(f"/api/reviews/{review_id}/runs?mode=sandbox&after_step={step_id}").json()["runs"]) <= 20

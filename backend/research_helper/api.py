@@ -654,7 +654,8 @@ def events(review_id: int, after_id: int = 0, space=Depends(workspace), research
 @app.get("/api/reviews/{review_id}/runs")
 def runs(review_id: int, after_step: int = 0, space=Depends(workspace), researcher=Depends(current_researcher)):
     owned_review(space, review_id, researcher)
-    return {"runs": space.db.list_runs(review_id, researcher["id"], after_step=after_step),
+    return {"runs": space.db.list_runs(review_id, researcher["id"], after_step=after_step,
+                                       limit=500 if after_step == 0 else 20),
             "busy": space.lock.locked()}
 
 
