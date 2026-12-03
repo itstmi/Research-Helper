@@ -940,19 +940,47 @@ async function emailsPage() {
     canSend ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send these. Until then they stay here as drafts. ",
       el("a", { href: "#/account" }, "Go to Account")),
     emails.length > 1 ? el("div", { class: "row actions approve-top" }, approveAll(topResult), topResult) : null,
-    emails.map((m) => el("article", { class: "draft" },
-      el("div", { class: "paper-letter" },
-        el("dl", {}, el("dt", {}, "To"), el("dd", {}, m.to), el("dt", {}, "Subject"), el("dd", {}, m.subject), el("dt", {}, "Paper"), el("dd", {}, m.title || "")),
-        el("div", { class: "body" }, m.body)),
-      el("ul", { class: "checks", "aria-label": "Checks" }, checks(m.body).map(([label, ok]) =>
-        el("li", { class: ok ? "ok" : "miss" }, el("span", { "aria-hidden": "true" }, ok ? "✓" : "✕"), ` ${label}`))),
-      (() => {
-        const done = el("span", { class: "approve-result", role: "status" });
-        return el("div", { class: "row actions" }, el("button", { class: "quiet", type: "button", disabled: !canSend,
-          onclick: (e) => sendApproved(review.id, [m.id], e.target, done, again) }, "Approve and send this one"), done);
-      })())),
+    emails.map((m) => draftCard(review.id, m, canSend, again)),
     el("div", { class: "row actions" }, approve, result),
   ], side, "emails"));
+}
+
+function draftCard(reviewId, m, canSend, again) {
+  const checkList = (body) => checks(body).map(([label, ok]) =>
+    el("li", { class: ok ? "ok" : "miss" }, el("span", { "aria-hidden": "true" }, ok ? "✓" : "✕"), ` ${label}`));
+  const list = el("ul", { class: "checks", "aria-label": "Checks" }, checkList(m.body));
+  const subject = el("dd", {}, m.subject);
+  const body = el("div", { class: "body" }, m.body);
+  const done = el("span", { class: "approve-result", role: "status" });
+  const send = el("button", { class: "quiet", type: "button", disabled: !canSend,
+    onclick: (e) => sendApproved(reviewId, [m.id], e.target, done, again) }, "Approve and send this one");
+  const edit = el("button", { class: "quiet", type: "button" }, "Edit");
+  const actions = el("div", { class: "row actions" }, send, edit, done);
+  edit.addEventListener("click", () => {
+    const subjectInput = el("input", { type: "text", value: m.subject, maxlength: 300, "aria-label": "Subject" });
+    const bodyInput = el("textarea", { rows: 14, maxlength: 10000, "aria-label": "Email" });
+    bodyInput.value = m.body;
+    bodyInput.addEventListener("input", () => list.replaceChildren(...checkList(bodyInput.value)));
+    subject.replaceChildren(subjectInput);
+    body.replaceChildren(bodyInput);
+    body.classList.add("editing");
+    const save = el("button", { type: "button", onclick: async () => {
+      save.disabled = true;
+      try {
+        await api(`/api/reviews/${reviewId}/emails/${m.id}`, { method: "POST", body: { subject: subjectInput.value, body: bodyInput.value } });
+        done.textContent = "Saved.";
+        setTimeout(again, 800);
+      } catch (error) { done.textContent = error.message; save.disabled = false; }
+    } }, "Save");
+    const cancel = el("button", { class: "quiet", type: "button", onclick: again }, "Cancel");
+    actions.replaceChildren(save, cancel, done);
+  });
+  return el("article", { class: "draft" },
+    el("div", { class: "paper-letter" },
+      el("dl", {}, el("dt", {}, "To"), el("dd", {}, m.to), el("dt", {}, "Subject"), subject, el("dt", {}, "Paper"), el("dd", {}, m.title || "")),
+      body),
+    list,
+    actions);
 }
 
 async function reportPage() {

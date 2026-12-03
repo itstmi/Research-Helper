@@ -105,6 +105,8 @@ export function describe(event, titles = {}) {
       return { ...base, icon: "⏳", text: `Next: ${STEP_WORDS[d.step] || d.step}, ${STATE_WORDS[d.state] || "working"}.`, why: d.reason };
     case "approved_email":
       return { ...base, icon: "✅", text: `Approved the email to ${d.to}.` };
+    case "edited_email":
+      return { ...base, icon: "✏️", text: "You edited a waiting email." };
     case "researcher_notified":
       return { ...base, icon: "🔔", text: d.sent ? "Emailed you a short note." : "A note for you (live mode emails it to you).", why: d.subject };
     case "notify_failed":
@@ -131,5 +133,5 @@ export function describe(event, titles = {}) {
 export const RECENT_ACTIONS = new Set([
   "paper_added", "search_finished", "data_route", "reply_received", "contact_saved", "awaiting_approval", "email_sent",
   "reply_labelled", "data_checked", "approved_email", "decision", "answered_author", "handled_myself", "closed_by_researcher",
-  "needs_you", "retry_later", "email_blocked", "asked_for_more",
+  "needs_you", "retry_later", "email_blocked", "asked_for_more", "edited_email",
 ]);

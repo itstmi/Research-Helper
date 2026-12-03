@@ -552,6 +552,11 @@ class Database:
                 (status, label, external_id, sent_at, message_id),
             )
 
+    def edit_draft(self, message_id, subject, body):
+        with self.connect() as conn:
+            conn.execute("UPDATE messages SET subject = ?, body = ? WHERE id = ? AND status = 'awaiting_approval'",
+                         (subject, body, message_id))
+
     def get_message(self, message_id):
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()

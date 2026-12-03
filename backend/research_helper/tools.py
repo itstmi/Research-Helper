@@ -845,6 +845,23 @@ def sent_in_last_day(db, researcher_id):
     return db.count_sent_since(since, researcher_id)
 
 
+def edit_waiting_email(db, researcher_id, review_id, message_id, subject, body):
+    row = next((r for r in db.list_waiting_emails(researcher_id, review_id) if r["id"] == message_id), None)
+    if not row:
+        return {"error": "This email is no longer waiting for approval"}
+    subject, body = " ".join(subject.split()), body.strip()
+    if not subject or not body:
+        return {"error": "The subject and the email cannot be empty"}
+    contact = next((c for c in db.list_contacts(row["case_id"]) if c["id"] == row["contact_id"]), None)
+    problems = check_email(db, row["case_id"], db.get_researcher_for_case(row["case_id"]), contact, row["kind"], body,
+                           message_id=message_id)
+    if problems:
+        return {"problems": problems}
+    db.edit_draft(message_id, subject, body)
+    db.log_event("researcher", "edited_email", {"message_id": message_id}, case_id=row["case_id"])
+    return {"ok": True}
+
+
 def approve_review(db, mail, researcher_id, review_id, message_ids=None):
     if message_ids is None:
         db.set_setting(review_key(review_id, "approved"), "yes")

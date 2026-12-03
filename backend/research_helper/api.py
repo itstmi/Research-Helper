@@ -30,7 +30,8 @@ from research_helper.llm import build_models
 from research_helper.mail import LiveMail, SandboxMail
 from research_helper.report import prisma_report
 from research_helper.sources import Core, Crossref, DataCite, LivePapers, OpenAlex, PubMed, Unpaywall, WebSearch
-from research_helper.tools import DAILY_EMAIL_LIMIT, Context, approve_review, build_tools, sent_in_last_day
+from research_helper.tools import (DAILY_EMAIL_LIMIT, Context, approve_review, build_tools, edit_waiting_email,
+                                   sent_in_last_day)
 from research_helper.web import turnstile_ok
 
 log = logging.getLogger(__name__)
@@ -618,6 +619,23 @@ def pending(review_id: int, space=Depends(workspace), researcher=Depends(current
 
 class Approve(BaseModel):
     message_ids: list[int] | None = Field(default=None, max_length=200)
+
+
+class EditEmail(BaseModel):
+    subject: str = Field(max_length=300)
+    body: str = Field(max_length=10000)
+
+
+@app.post("/api/reviews/{review_id}/emails/{message_id}")
+def edit_email(review_id: int, message_id: int, data: EditEmail, space=Depends(workspace),
+               researcher=Depends(current_researcher)):
+    owned_review(space, review_id, researcher)
+    result = edit_waiting_email(space.db, researcher["id"], review_id, message_id, data.subject, data.body)
+    if "error" in result:
+        raise HTTPException(404, result["error"])
+    if "problems" in result:
+        raise HTTPException(400, "Not saved. " + " ".join(f"{p}." for p in result["problems"]))
+    return result
 
 
 @app.post("/api/reviews/{review_id}/approve")
