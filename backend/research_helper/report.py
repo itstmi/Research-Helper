@@ -1,12 +1,9 @@
-"""PRISMA 2020 item 9 summary. The counts, dates and outcomes come only from the database; the note column
-quotes the agents' own one-line summary of a reply or of the data check, and says so."""
 from datetime import datetime, timedelta, timezone
 
 from research_helper import config
 
 
 def local_date(stamp):
-    """A stored UTC time as a date in the researcher's time zone."""
     moment = datetime.fromisoformat(stamp)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
@@ -19,17 +16,10 @@ def prisma_report(db, review_id, researcher_id):
         return None
     cases = db.list_cases(review_id, researcher_id)
     rows = []
-    # Every paper lands in exactly one box, so the flow always adds up:
-    # papers = not asked + asked, asked = replied + no response, replied = the four reply outcomes.
-    # Not asked = data already public + no data offered + full text not read + offered but no request could go out
-    # + not contacted yet.
-    # data_received counts every complete-looking delivery; data_matched is the part the data checker found complete.
-    # The step counts (reminders, co-authors, editors, bounced, follow-ups) are studies where that really happened.
     totals = {"papers": len(cases), "not_asked": 0, "data_public": 0, "not_eligible": 0, "not_read": 0, "no_request": 0,
               "requested": 0, "replied": 0, "no_response": 0, "data_received": 0, "data_matched": 0, "partial": 0,
               "refused": 0, "needs_researcher": 0, "other_reply": 0,
               "reminders": 0, "coauthors": 0, "editors": 0, "bounced": 0, "follow_ups": 0}
-    # An investigator's reply: not a delivery failure, an out of office note, or the journal editor answering.
     substantive = lambda label: label not in ("bounce", "out_of_office", "editor_reply")
 
     for case in cases:
@@ -56,7 +46,6 @@ def prisma_report(db, review_id, researcher_id):
                 outcome = "data publicly available (link given, not requested)"
                 totals["data_public"] += 1
             elif case["state"] == "closed" and case["data_route"] == "request":
-                # The paper offered data on request, but no email ever left: no working address, or closed.
                 by_team = any(e["action"] == "closed_by_researcher" for e in events)
                 outcome = ("data offered on request, closed by the review team before a request was sent" if by_team
                            else "data offered on request, but no request could be sent (no working author address)")
@@ -65,7 +54,6 @@ def prisma_report(db, review_id, researcher_id):
                 note = "" if by_team or not decisions else decisions[-1]
             elif case["state"] == "closed" and any(e["action"] == "data_route" and e["detail"].get("route") == "none"
                                                    and e["detail"].get("full_text_read") is False for e in events):
-                # Closed without the data statement ever being read: the paper did not say "no data".
                 outcome = "data statement not checked (the full text could not be read)"
                 totals["not_read"] += 1
             elif case["state"] == "closed":
@@ -127,8 +115,6 @@ def _n(count, one, many):
 
 
 def methods_text(t):
-    """The methods paragraph. Every sentence states only what the record shows: a step that never happened is
-    not described, and only data the checker found complete are called complete."""
     studies = lambda count: _n(count, "study", "studies")
     parts = [f"Of {studies(t['papers'])} included, data were already publicly available for {t['data_public']} "
              f"(links recorded, not checked by the tool) and {t['not_eligible']} offered no data."]
@@ -151,7 +137,6 @@ def methods_text(t):
             steps.append(f"the editorial office of a journal with a data sharing policy was contacted for {t['editors']}")
         if steps:
             joined = steps[0] if len(steps) == 1 else ", ".join(steps[:-1]) + " and " + steps[-1]
-            # Neutral on purpose: a co-author is also written to at once when an address bounced.
             parts.append(f"As follow-up steps, {joined}.")
         if t["bounced"]:
             parts.append(f"For {t['bounced']}, an address no longer worked and a newer address of the same author or "

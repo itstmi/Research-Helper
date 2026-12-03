@@ -43,8 +43,6 @@ STEP_ORDER = ["request", "reminder", "coauthor", "editor"]
 
 
 def clean_dois(lines):
-    """DOIs as researchers paste them: bare (10.x/y), as a link (https://doi.org/, http://dx.doi.org/),
-    or with a label (doi:10.x, DOI: 10.x). Returns the clean DOIs in order and the lines with none in them."""
     dois, bad = [], []
     for line in lines:
         text = unquote(line.strip()).lower()
@@ -59,8 +57,6 @@ def clean_dois(lines):
 
 
 def _trim_doi(doi):
-    """Drops what a link or a sentence adds around a DOI: ?query, #fragment, a trailing slash or full stop, and a
-    closing bracket that is not part of the DOI. Brackets inside a DOI, as in 10.1016/s0140-6736(20)30183-5, stay."""
     doi = re.split(r"[?#]", doi, maxsplit=1)[0]
     while doi and doi[-1] in ".,;:/\"'>]}" or (doi.endswith(")") and doi.count(")") > doi.count("(")):
         doi = doi[:-1]
@@ -68,8 +64,6 @@ def _trim_doi(doi):
 
 
 class Workspace:
-    """Live and sandbox each have their own database, files, mailbox, clock and agents."""
-
     def __init__(self, name, db, mail, files_dir, sandbox):
         self.name = name
         self.db = db
@@ -99,17 +93,15 @@ live_db = Database(config.DATABASE_PATH)
 SPACES = {
     "live": Workspace("live", live_db, LiveMail(live_db, gmail, config.FILES_DIR), config.FILES_DIR, sandbox=False),
 }
-SANDBOXES = {}  # researcher id -> that researcher's own sandbox workspace
+SANDBOXES = {}
 MODEL = {"llm": None}
 
 
 def sandbox_for(researcher_id):
-    """Each researcher's sandbox is created the first time they open it and kept for the server's life."""
     space = SANDBOXES.get(researcher_id)
     if space is None:
         path = config.SANDBOX_DIR / f"researcher_{researcher_id}.db"
         if not path.exists() and config.LEGACY_SANDBOX_DB.exists():
-            # Keep earlier sandbox reviews: copy the old shared file, then drop everyone else's records.
             path.parent.mkdir(parents=True, exist_ok=True)
             Database.copy_file(config.LEGACY_SANDBOX_DB, path)
             Database(path).keep_only_researcher(researcher_id)
@@ -132,7 +124,6 @@ async def live_scheduler():
 
 @asynccontextmanager
 async def lifespan(app):
-    # One model per agent (MODEL_<AGENT> in .env); agents with the same setting share one model object.
     model = build_models(config.AGENT_MODELS, config.GEMINI_MODEL, config.gemini_keys(), config.OPENAI_API_KEY)
     try:
         email = config.CONTACT_EMAIL or None
@@ -145,7 +136,6 @@ async def lifespan(app):
         live_sources = None
         log.warning("OPENALEX_API_KEY is missing; live reviews cannot read papers")
     MODEL["llm"] = model
-    # Google Search for author pages uses the first Gemini key (the paid one on this server).
     search = WebSearch(config.gemini_keys()[0], config.GEMINI_MODEL).search
     SPACES["live"].start(model, sources=live_sources, web_search=search)
     task = asyncio.create_task(live_scheduler())
@@ -158,7 +148,6 @@ app = FastAPI(title="Research Helper API", lifespan=lifespan, docs_url=None, red
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
-    # Registered before CORS so CORS wraps it: even a crash reaches the browser as a readable error.
     try:
         response = await call_next(request)
     except Exception:
@@ -188,7 +177,6 @@ def _token_hash(token):
 
 
 def client_ip(request):
-    # Requests arrive through Cloudflare Tunnel, which passes the visitor's address in this header.
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
 
 
@@ -222,8 +210,6 @@ ORCID_PATTERN = r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$"
 
 
 def orcid_checksum_ok(orcid):
-    """The last character of an ORCID iD is a check digit (ISO 7064 MOD 11-2), so most typing mistakes are caught.
-    It does not prove the iD belongs to the person."""
     digits = orcid.replace("-", "")
     total = 0
     for char in digits[:15]:
@@ -254,7 +240,6 @@ class Signup(OrcidField):
 
 
 class Profile(OrcidField):
-    # The same rules as at signup. The email is the login, so it is not changed here.
     name: str = Field(min_length=2, max_length=100)
     institution: str = Field(min_length=2, max_length=150)
     supervisor: str = Field(default="", max_length=100)
@@ -268,15 +253,12 @@ class Login(BaseModel):
 
 class NewReview(BaseModel):
     title: str = Field(min_length=5, max_length=200)
-    # Optional: PROSPERO only registers reviews with a health outcome. When given it must look like one.
     prospero_id: str | None = Field(default=None, pattern=r"^CRD\d{8,14}$")
 
     @field_validator("prospero_id", mode="before")
     @classmethod
     def empty_is_none(cls, value):
         return (value.strip() or None) if isinstance(value, str) else value
-    # topic: agents search for papers. dois: the researcher's included papers. marked: papers the researcher
-    # has read and knows say "data available upon request".
     input_kind: Literal["topic", "dois", "marked"] = "dois"
     topic: str | None = Field(default=None, max_length=300)
     paper_target: int = Field(default=25, ge=1, le=100)
@@ -285,7 +267,6 @@ class NewReview(BaseModel):
 
 
 class Advance(BaseModel):
-    # The pages send to_next: the clock jumps to the next step. hours stays for scripts and tests.
     hours: int | None = Field(default=None, ge=1, le=24 * 30)
     to_next: bool = False
 
@@ -320,13 +301,11 @@ async def signup(data: Signup, request: Request, response: Response):
 
 @app.post("/api/login")
 async def login(data: Login, request: Request, response: Response):
-    # The human check comes first, so a bot never reaches the password check or the attempt counter.
     if not await turnstile_ok(data.turnstile_token, client_ip(request)):
         raise HTTPException(400, "The human check failed. Reload the page and try again.")
     key = (client_ip(request), data.email.lower())
     cutoff = time.time() - 900
     for old in [k for k, times in failed_logins.items() if not times or times[-1] <= cutoff]:
-        # Attempts older than the 15 minute window no longer count, so they are not kept.
         failed_logins.pop(old, None)
     attempts = [t for t in failed_logins.get(key, []) if t > cutoff]
     if len(attempts) >= 5:
@@ -335,7 +314,6 @@ async def login(data: Login, request: Request, response: Response):
     try:
         if not researcher or not researcher["password_hash"]:
             raise VerifyMismatchError
-        # Argon2 is slow on purpose; it runs off the event loop so other requests are not held up.
         await asyncio.to_thread(hasher.verify, researcher["password_hash"], data.password)
     except VerifyMismatchError:
         failed_logins[key] = attempts + [time.time()]
@@ -372,7 +350,6 @@ def update_me(data: Profile, researcher=Depends(current_researcher)):
 
 
 class DeleteAccount(BaseModel):
-    # The researcher types their own login email, so the account is never deleted by a slip of the finger.
     confirm_email: str = Field(max_length=254)
 
 
@@ -385,7 +362,6 @@ def _remove_files(paths):
 
 
 def _remove_sandbox(researcher_id):
-    """The researcher's own sandbox: its database file and its files folder."""
     SANDBOXES.pop(researcher_id, None)
     db_path = config.SANDBOX_DIR / f"researcher_{researcher_id}.db"
     for path in (db_path, Path(f"{db_path}-wal"), Path(f"{db_path}-shm")):
@@ -395,8 +371,6 @@ def _remove_sandbox(researcher_id):
 
 @app.post("/api/me/delete")
 async def delete_account(data: DeleteAccount, response: Response, researcher=Depends(current_researcher)):
-    """Delete the account and everything in it: live reviews, emails, files, the agents' records, the sandbox,
-    the old shared sandbox's copy and the Gmail connection. It cannot be undone."""
     if data.confirm_email.strip().lower() != researcher["email"].lower():
         raise HTTPException(400, "Type the email you log in with to confirm")
     sandbox = SANDBOXES.get(researcher["id"])
@@ -414,7 +388,6 @@ async def delete_account(data: DeleteAccount, response: Response, researcher=Dep
         _remove_files(live_db.delete_researcher(researcher["id"]))
     if sandbox:
         async with sandbox.lock:
-            # A round that was already queued for this sandbox finds no agents and stops.
             sandbox.engine = None
             _remove_sandbox(researcher["id"])
     else:
@@ -428,7 +401,6 @@ async def delete_account(data: DeleteAccount, response: Response, researcher=Dep
 
 @app.get("/api/activity")
 def activity(space=Depends(workspace), researcher=Depends(current_researcher)):
-    # Live numbers for the side panels: what the daily email cap has left and the workspace clock.
     sent = sent_in_last_day(space.db, researcher["id"])
     return {"sent_24h": sent, "daily_limit": DAILY_EMAIL_LIMIT, "left_24h": max(DAILY_EMAIL_LIMIT - sent, 0),
             "email_connected": space.mail.connected_for(researcher["id"]), "clock": space.db.now().isoformat(timespec="seconds")}
@@ -454,10 +426,6 @@ async def new_review(data: NewReview, space=Depends(workspace), researcher=Depen
             raise HTTPException(400, f"Check these DOIs: {', '.join(bad) or 'none given'}")
         papers = [(d, None) for d in dois]
     if space.sandbox:
-        # A sandbox review starts on today's real date and time; the clock only moves when the researcher asks.
-        # The clock is shared by the researcher's sandbox reviews, so it is only reset when no other review
-        # still has agents' work going (a paper waiting only for the researcher does not count); otherwise their
-        # dates would jump backwards.
         busy = [r for r in space.db.list_reviews(researcher["id"])
                 if any(c["state"] not in ("closed", "data_received", "waiting_researcher")
                        for c in space.db.list_cases(r["id"], researcher["id"]))]
@@ -504,7 +472,6 @@ def case_detail(case_id: int, space=Depends(workspace), researcher=Depends(curre
 
 
 def _reply_contact(db, case_id):
-    """The author the researcher would answer: the last address we wrote to that still works."""
     contacts = {c["id"]: c for c in db.list_contacts(case_id)}
     for message in reversed(db.list_messages(case_id)):
         contact = contacts.get(message["contact_id"])
@@ -514,8 +481,6 @@ def _reply_contact(db, case_id):
 
 
 class Answer(BaseModel):
-    # send: the researcher's own reply to the author, with the signed form or protocol attached.
-    # done: the researcher dealt with it outside this tool. close: stop asking for this paper.
     action: Literal["send", "done", "close"]
     note: str = Field(default="", max_length=4000)
     file_name: str | None = Field(default=None, max_length=200)
@@ -528,8 +493,6 @@ class AskMore(BaseModel):
 
 @app.post("/api/cases/{case_id}/ask_more")
 async def ask_more(case_id: int, data: AskMore, space=Depends(workspace), researcher=Depends(current_researcher)):
-    """The researcher finds part of the data missing after the paper was settled. The agents ask the author for it
-    and follow up as usual; the emails keep the review's approval setting."""
     db = space.db
     case = db.get_case_for_researcher(case_id, researcher["id"])
     if not case:
@@ -545,7 +508,6 @@ async def ask_more(case_id: int, data: AskMore, space=Depends(workspace), resear
     note = " ".join(data.note.split())
     step = case["step"]
     if step == "closed":
-        # Back to the last step that was really taken, so the follow-ups after it can still happen.
         taken = [m["kind"] for m in messages if m["direction"] == "out" and m["status"] == "sent"]
         step = max((k for k in taken if k in STEP_ORDER), key=STEP_ORDER.index, default="request")
     db.update_case(case_id, state="working", step=step, next_wake_at=db.now().isoformat(timespec="seconds"))
@@ -557,7 +519,6 @@ async def ask_more(case_id: int, data: AskMore, space=Depends(workspace), resear
 
 @app.post("/api/cases/{case_id}/answer")
 async def answer(case_id: int, data: Answer, space=Depends(workspace), researcher=Depends(current_researcher)):
-    """What the researcher does with a paper that needs them. The agents never sign or send a form themselves."""
     db = space.db
     case = db.get_case_for_researcher(case_id, researcher["id"])
     if not case:
@@ -565,7 +526,6 @@ async def answer(case_id: int, data: Answer, space=Depends(workspace), researche
     if case["state"] != "waiting_researcher":
         raise HTTPException(400, "This paper is not waiting for you")
     if space.lock.locked():
-        # A reply may be read right now; the agents' decision must not undo the researcher's.
         raise HTTPException(409, "The agents are working right now. Try again in a minute.")
     note = data.note.strip()
     later = (db.now() + timedelta(days=14)).isoformat(timespec="seconds")
@@ -604,7 +564,6 @@ async def answer(case_id: int, data: Answer, space=Depends(workspace), researche
             raise HTTPException(400, "The file could not be read. Choose it again.")
         if len(content) > RESEARCHER_MAX_BYTES:
             raise HTTPException(400, "The file is larger than 10 MB")
-        # Checked before the email goes out, so a refused file never leaves half sent.
         problem = content_problem(Path(name).suffix.lower(), content)
         if problem:
             raise HTTPException(400, f"{problem}. Choose the file again.")
@@ -639,7 +598,6 @@ def events(review_id: int, after_id: int = 0, space=Depends(workspace), research
 
 @app.get("/api/reviews/{review_id}/runs")
 def runs(review_id: int, after_step: int = 0, space=Depends(workspace), researcher=Depends(current_researcher)):
-    """Each agent run with its input, thinking, tool calls, results and time, for the agent view."""
     owned_review(space, review_id, researcher)
     return {"runs": space.db.list_runs(review_id, researcher["id"], after_step=after_step),
             "busy": space.lock.locked()}
@@ -659,7 +617,6 @@ def pending(review_id: int, space=Depends(workspace), researcher=Depends(current
 
 
 class Approve(BaseModel):
-    # Leave out to send every waiting email of the review; give ids to send only those.
     message_ids: list[int] | None = Field(default=None, max_length=200)
 
 
@@ -670,7 +627,6 @@ async def approve(review_id: int, data: Approve | None = None, space=Depends(wor
     if not space.mail.connected_for(researcher["id"]):
         raise HTTPException(400, "Connect your Gmail on the Account page first. Your emails stay saved here.")
     try:
-        # Sending talks to Google, so it runs off the event loop.
         outcome = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"],
                                           data.message_ids if data else None)
     except RuntimeError as error:
@@ -712,8 +668,6 @@ def download(file_id: int, space=Depends(workspace), researcher=Depends(current_
     return FileResponse(Path(record["path"]), filename=record["filename"], media_type="application/octet-stream")
 
 
-# Gmail connection (live only; the sandbox never touches a real mailbox)
-
 def _back_to_account(result):
     return RedirectResponse(f"{config.SITE_URL}/#/account?gmail={result}", status_code=303)
 
@@ -732,7 +686,6 @@ async def gmail_callback(request: Request, state: str = "", code: str = "", erro
     researcher_id = live_db.take_oauth_state(_token_hash(state)) if state else None
     if not researcher_id:
         return _back_to_account("expired")
-    # The browser that finishes must be the one that started, logged in as the same researcher.
     token = request.cookies.get(SESSION_COOKIE)
     session_owner = live_db.session_researcher(_token_hash(token), real_now().isoformat()) if token else None
     if session_owner != researcher_id:
@@ -751,7 +704,6 @@ async def gmail_callback(request: Request, state: str = "", code: str = "", erro
         return _back_to_account("failed")
     previous = live_db.get_gmail_account(researcher_id)
     if previous and previous["email"] != address.lower():
-        # Threads from the old mailbox cannot be read from the new one. New emails start new threads.
         live_db.clear_gmail_threads(researcher_id)
     live_db.save_gmail_account(researcher_id, address, gmail.seal(tokens["refresh_token"]))
     gmail.forget(researcher_id)

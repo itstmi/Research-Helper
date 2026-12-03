@@ -10,15 +10,11 @@ from pathlib import Path
 ALLOWED_EXTENSIONS = {".csv", ".tsv", ".txt", ".xlsx", ".xls", ".sav", ".dta", ".json", ".zip", ".pdf", ".docx",
                       ".sas7bdat", ".xpt"}
 MAX_BYTES = 25 * 1024 * 1024
-# What a researcher may attach to their own reply: a signed agreement or their protocol.
 RESEARCHER_EXTENSIONS = {".pdf", ".docx", ".doc", ".odt", ".txt", ".png", ".jpg", ".jpeg"}
 RESEARCHER_MAX_BYTES = 10 * 1024 * 1024
 TEXT_EXTENSIONS = {".txt", ".md"}
-# Accepted from authors, but there is no reader for them here without adding a package.
 UNREADABLE = {".xls": "Old Excel (.xls)", ".sav": "SPSS (.sav)", ".dta": "Stata (.dta)", ".pdf": "PDF",
               ".sas7bdat": "SAS (.sas7bdat)", ".xpt": "SAS transport (.xpt)"}
-# The first bytes a file of each type starts with. A file whose content does not match its name is refused,
-# so a program cannot come in named data.csv. Office files with a password are stored as OLE, not as a zip.
 ZIP = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")
 OLE = (b"\xd0\xcf\x11\xe0",)
 STARTS = {
@@ -27,18 +23,12 @@ STARTS = {
     ".xpt": (b"HEADER RECORD", b"**COMPRESSED**"),
 }
 PLAIN_TEXT = {".csv", ".tsv", ".txt", ".json", ".md"}
-# Programs for Windows, Linux and Mac. Never accepted, whatever the file is called. Real programs have zero bytes
-# near the start, which a text table never has, so a CSV whose first column is called "MZ..." is not caught.
 PROGRAMS = (b"MZ", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
-# Text saved by Excel as "Unicode text" is UTF-16 and full of zero bytes, but it is still text.
 UTF16_MARKS = (b"\xff\xfe", b"\xfe\xff")
-# Inside a zip (and inside Office files, which are zips): programs, scripts and Office files with macros are
-# refused. Analysis code researchers share (.R, .do, .sas, .py) is allowed: it never runs by opening it.
 RISKY_IN_ZIP = {".exe", ".dll", ".com", ".scr", ".pif", ".cpl", ".msi", ".msp", ".mst", ".bat", ".cmd", ".ps1",
                 ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".jar", ".lnk", ".url", ".scf",
                 ".reg", ".iqy", ".gadget", ".appx", ".msix", ".apk", ".sh", ".app", ".xlsm", ".xltm", ".xlam",
                 ".docm", ".dotm", ".pptm", ".potm", ".ppsm", ".sldm"}
-# Other archives cannot be looked inside here, so they are not accepted inside a zip.
 ARCHIVES_IN_ZIP = {".7z", ".rar", ".iso", ".cab", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".dmg", ".img", ".vhd"}
 MAX_ZIP_MEMBERS = 1000
 MAX_UNPACKED = 50 * 1024 * 1024
@@ -48,8 +38,6 @@ MAX_TABLE_ROWS = 200_000
 
 
 def store_file(db, base_dir, case_id, filename, content, message_id=None, origin="author"):
-    """Save a file under a random name and record its checksum. Content is never changed.
-    origin author: data an author sent. origin researcher: a form or protocol the researcher sent."""
     if isinstance(content, str):
         content = content.encode("utf-8")
     extension = Path(filename).suffix.lower()
@@ -75,7 +63,6 @@ def store_file(db, base_dir, case_id, filename, content, message_id=None, origin
 
 
 def content_problem(extension, content):
-    """Why a file's content does not fit its name, or None. Checked before anything is saved."""
     head = content[:16]
     if _is_program(content):
         return "Program files are not accepted"
@@ -83,7 +70,6 @@ def content_problem(extension, content):
         return f"The file's content is not a {extension} file"
     if extension == ".pdf" and b"%PDF" not in content[:1024]:
         return "The file's content is not a .pdf file"
-    # An .xls may be real old Excel, a newer Excel file renamed, or a web page or table that Excel saved as .xls.
     if extension == ".xls" and not (content.startswith(OLE + ZIP) or _is_text(content)):
         return "The file's content is not a .xls file"
     if extension == ".dta" and not (content.startswith(b"<stata_dta>") or (head and 102 <= head[0] <= 119)):
@@ -104,15 +90,12 @@ def _is_text(content):
 
 
 def _zip_problem(content, depth=0):
-    """A zip may only carry data: no programs, scripts or macro files inside, no archives that cannot be checked,
-    and not thousands of files. A zip inside it is checked the same way, one level deep."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
         members = [i for i in archive.infolist() if not i.is_dir()]
         if len(members) > MAX_ZIP_MEMBERS:
             return "The zip holds too many files"
         for info in members:
-            # "run.bat." and "run.bat " open as run.bat on Windows.
             name = Path(info.filename.rstrip(" .")).name
             suffix = Path(name).suffix.lower()
             if suffix in RISKY_IN_ZIP:
@@ -120,7 +103,7 @@ def _zip_problem(content, depth=0):
             if suffix in ARCHIVES_IN_ZIP:
                 return f"The zip holds another archive that cannot be checked ({name})"
             if info.flag_bits & 0x1:
-                continue  # password protected: only its name can be checked
+                continue
             if suffix == ".zip":
                 if depth >= 1:
                     return f"The zip holds zips inside zips ({name})"
@@ -132,7 +115,6 @@ def _zip_problem(content, depth=0):
                 if _is_program(member.read(64)):
                     return f"The zip holds a program ({name})"
     except Exception as error:
-        # A damaged or unusual zip is refused, never left to break the mailbox.
         return f"The zip file cannot be opened ({type(error).__name__})"
     return None
 
@@ -142,9 +124,6 @@ def verify_checksum(path, expected):
 
 
 def describe_table(path, max_rows=5):
-    """Read-only summary of a data file for the data-checker: CSV, TSV, a table in a .txt, Excel .xlsx, JSON, and
-    the files inside a .zip. A plain text file, such as a column description sent with the data, comes back as
-    text. Formats that cannot be read here (.xls, .sav, .dta) say so, so the researcher opens them."""
     path = Path(path)
     extension = path.suffix.lower()
     if extension == ".zip":
@@ -155,9 +134,9 @@ def describe_table(path, max_rows=5):
 def _describe_bytes(name, content, max_rows):
     extension = Path(name).suffix.lower()
     if extension == ".xls" and content.startswith(ZIP):
-        extension = ".xlsx"  # a newer Excel file saved with the old name
+        extension = ".xlsx"
     elif extension == ".xls" and _is_text(content) and not content.lstrip()[:1] == b"<":
-        extension = ".txt"  # a table Excel saved as text
+        extension = ".txt"
     if extension in UNREADABLE:
         return {"unreadable": f"{UNREADABLE[extension]} files cannot be opened here. The researcher must open this "
                               "file and check it; report the check as unclear."}
@@ -173,7 +152,6 @@ def _describe_bytes(name, content, max_rows):
     try:
         dialect = csv.Sniffer().sniff(text[:2048], delimiters=",\t;")
     except csv.Error:
-        # A table with one column has no delimiter to find.
         dialect = csv.excel_tab if extension == ".tsv" else csv.excel
     rows = list(csv.reader(io.StringIO(text), dialect))
     return _summarise(rows, max_rows)
@@ -200,7 +178,6 @@ def _describe_json(text, max_rows):
     except ValueError:
         return {"text": text[:4000], "note": "Not valid JSON"}
     if isinstance(data, dict):
-        # A common shape: {"data": [...]} or {"records": [...]}.
         data = next((v for v in data.values() if isinstance(v, list)), data)
     if isinstance(data, list) and data and all(isinstance(r, dict) for r in data):
         columns = list(dict.fromkeys(k for r in data for k in r))
@@ -213,7 +190,6 @@ REL_NS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}i
 
 
 def _describe_xlsx(content, max_rows):
-    """Each sheet of an .xlsx read with the standard library: an .xlsx is a zip of XML files."""
     try:
         book = zipfile.ZipFile(io.BytesIO(content))
         shared = []
@@ -265,7 +241,6 @@ WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
 def _describe_docx(content, max_rows):
-    """A Word file: its tables as tables (the first row as column names), and its text when there is no table."""
     try:
         document = ET.fromstring(_read_member(zipfile.ZipFile(io.BytesIO(content)), "word/document.xml"))
     except (zipfile.BadZipFile, KeyError, ET.ParseError, ValueError) as error:
@@ -283,7 +258,6 @@ def _describe_docx(content, max_rows):
 
 
 def _read_member(archive, name):
-    """One file from a zip, refusing anything that unpacks to more than the size limit."""
     info = archive.getinfo(name)
     if info.file_size > MAX_UNPACKED:
         raise ValueError(f"{name} is too large to read")
@@ -291,7 +265,6 @@ def _read_member(archive, name):
 
 
 def _describe_zip(content, max_rows):
-    """What a zip holds, and a summary of each data file inside it. Nothing is unpacked to disk."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(content))
     except zipfile.BadZipFile:
@@ -311,7 +284,6 @@ def _describe_zip(content, max_rows):
 
 
 def _looks_like_table(text):
-    """A .txt file can hold a tab or comma separated table; anything else is read as text."""
     lines = [line for line in text.splitlines()[:20] if line.strip()]
     for sep in ("\t", ",", ";"):
         counts = {line.count(sep) for line in lines}

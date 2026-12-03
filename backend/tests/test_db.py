@@ -210,7 +210,6 @@ def test_gmail_threads_of_closed_papers_are_still_read(db):
     researcher, _, case = make_case(db)
     db.save_gmail_thread(case, researcher, "omar@uni.org", "t1", "<h1>", ["m1"])
     db.update_case(case, state="closed", step="closed", next_wake_at=None)
-    # An author often sends the data weeks after the last email.
     assert [row["thread_id"] for row in db.list_gmail_threads()] == ["t1"]
 
 
@@ -219,14 +218,12 @@ def test_report_says_only_what_the_record_shows(tmp_path):
     db = Database(tmp_path / "m.db")
     researcher = db.add_researcher("m@uni.edu.pk", "M")
     review = db.add_review(researcher, "Review", prospero_id="CRD42026000001")
-    # Offered on request, but no address was found and the paper closed: not a paper that offered nothing.
     unreachable = db.add_case(review, "10.1/a")
     db.update_case(unreachable, data_route="request", state="closed", step="closed")
     db.log_event("orchestrator", "decision", {"decision": "Close", "reason": "No author address in any source."},
                  case_id=unreachable)
     nothing = db.add_case(review, "10.1/b")
     db.update_case(nothing, data_route="none", state="closed", step="closed")
-    # Data arrived but nobody has checked it yet.
     unchecked = db.add_case(review, "10.1/c")
     db.update_case(unchecked, data_route="request", state="data_received")
     db.add_message(unchecked, "out", "Dear", status="sent", subject="s", kind="request")
@@ -241,7 +238,6 @@ def test_report_says_only_what_the_record_shows(tmp_path):
     text = report["methods_text"]
     assert "1 offered no data" in text and "could not be asked" in text
     assert "1 still needs checking" in text and "Complete data" not in text
-    # No reminder, co-author or editor email went out, so the text does not say they did.
     assert "reminder" not in text and "co-author" not in text and "editorial" not in text
 
 

@@ -1,8 +1,3 @@
-"""Check every Gemini key on its own, then run one ADK agent through the fallback model.
-
-Usage: python scripts/check_gemini.py [--agent]
-Keys are never printed, only their position in GEMINI_API_KEYS.
-"""
 import asyncio
 import logging
 import sys
@@ -54,7 +49,6 @@ async def check_agent(keys):
 
 
 if __name__ == "__main__":
-    # httpx logs each request line and status; the key travels in a header, not the URL.
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.INFO)
     keys = config.gemini_keys()

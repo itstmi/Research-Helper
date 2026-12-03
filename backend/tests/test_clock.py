@@ -28,7 +28,7 @@ def test_jump_lands_on_the_next_reply(tmp_path):
     case = db.add_case(review, "10.5555/sandbox.001", title="Vitamin D trial")
     wake = (db.now() + timedelta(days=14)).isoformat(timespec="seconds")
     db.update_case(case, state="waiting_reply", step="request", next_wake_at=wake)
-    mail.send(case, "ayesha.rahman@example.org", "Data request", "Dear Dr Rahman")  # replies after 72 hours
+    mail.send(case, "ayesha.rahman@example.org", "Data request", "Dear Dr Rahman")
 
     step = clock.next_step(db, review)
     assert step["kind"] == "later" and "Ayesha Rahman" in step["what"]

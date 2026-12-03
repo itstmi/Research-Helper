@@ -1,11 +1,8 @@
-"""The sandbox clock: what happens next in a review and when, so the clock can jump straight to it."""
-
 import json
 from datetime import datetime
 
 from research_helper import sandbox_data
 
-# What a wake-up means for a paper that waits for a reply, by the last email that went out.
 WAKE_TEXT = {
     "request": "no reply to the request yet, so the reminder is due",
     "reminder": "no reply to the reminder, so the agents try a co-author",
@@ -32,9 +29,6 @@ def _sender(reply):
 
 
 def next_step(db, review_id):
-    """The next thing that will happen in this review: {at, what, kind}.
-    kind is approve (the researcher must act first), due (the agents can act now), later (move the clock)
-    or done (nothing more will happen on its own)."""
     waiting = db.count_waiting_emails(review_id)
     reply = db.next_sandbox_reply(review_id)
     wake = db.next_wake_case(review_id, OPEN_STATES)
@@ -63,9 +57,8 @@ def next_step(db, review_id):
 
 
 def jump(db, review_id):
-    """Move the clock to the next step. Returns the step, or None when there is nothing to move to."""
     step = next_step(db, review_id)
     if step["kind"] == "later":
         hours = (datetime.fromisoformat(step["at"]) - db.now()).total_seconds() / 3600
-        db.skip_time(hours + 1 / 60)  # one minute past, so the step is due when the agents look
+        db.skip_time(hours + 1 / 60)
     return step if step["kind"] in ("later", "due") else None

@@ -116,7 +116,7 @@ def test_sent_email_is_recorded_even_if_gmail_stumbles_after(tmp_path):
 
     class Flaky(FakeGmail):
         def message_header(self, access, message_id, name):
-            return None  # what Gmail.message_header returns when Gmail fails
+            return None
 
         def attachment(self, access, message_id, attachment_id):
             raise GmailError("Gmail answered 503")
@@ -133,7 +133,7 @@ def test_sent_email_is_recorded_even_if_gmail_stumbles_after(tmp_path):
         "parts": [{"mimeType": "text/plain", "body": {"data": b64("Here")}},
                   {"mimeType": "text/csv", "filename": "d.csv", "body": {"attachmentId": "a1"}}]}}]
     assert len(mail.fetch_new()) == 1
-    assert mail.fetch_new() == []  # the failed attachment does not bring the reply back
+    assert mail.fetch_new() == []
 
 
 def test_daily_cap_counts_only_your_own_mailbox(tmp_path):

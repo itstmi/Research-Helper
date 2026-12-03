@@ -1,9 +1,3 @@
-"""OpenAI models for ADK agents, through the OpenAI Responses API.
-
-Written against the REST API with httpx (already a dependency) instead of LiteLLM, whose PyPI
-package was taken over twice in 2026. Tool calling on the GPT-6 family needs the Responses API.
-Nothing is stored at OpenAI (store false).
-"""
 import json
 import logging
 from typing import AsyncGenerator
@@ -26,7 +20,6 @@ class OpenAIError(RuntimeError):
 
 
 def schema_to_json(schema):
-    """A google.genai Schema as plain JSON Schema."""
     if schema is None:
         return {"type": "object", "properties": {}}
     out = {}
@@ -70,7 +63,6 @@ def _text_of(instruction):
 
 
 def to_input(contents):
-    """ADK conversation (google.genai Content) as Responses API input items."""
     items = []
     for content in contents or []:
         role = "assistant" if content.role == "model" else "user"
@@ -89,11 +81,9 @@ def to_input(contents):
 
 
 def from_output(data):
-    """Responses API output as one ADK response."""
     parts = []
     for item in data.get("output") or []:
         if item.get("type") == "reasoning":
-            # A short summary of the model's thinking, shown in the agent view. Never sent back to the model.
             summary = " ".join(piece.get("text", "") for piece in item.get("summary") or [] if piece.get("text"))
             if summary.strip():
                 parts.append(types.Part(text=summary.strip(), thought=True))
@@ -117,11 +107,8 @@ def from_output(data):
 
 
 class OpenAIResponses(BaseLlm):
-    """An OpenAI model as an ADK model. Set model to the OpenAI model id, such as gpt-6.1-terra."""
-
     api_key: str = Field(default="", exclude=True, repr=False)
     timeout: float = 120.0
-    # Ask for a thinking summary; turned off by itself for a model that does not reason.
     reasoning_summary: bool = True
 
     async def generate_content_async(
@@ -141,7 +128,6 @@ class OpenAIResponses(BaseLlm):
         async with web.async_client(timeout=httpx.Timeout(self.timeout, connect=15.0), trust_env=False) as client:
             response = await client.post(RESPONSES_URL, json=body, headers={"Authorization": f"Bearer {self.api_key}"})
             if response.status_code == 400 and "reasoning" in response.text.lower() and "reasoning" in body:
-                # This model does not take a reasoning setting; ask again without it and remember.
                 self.reasoning_summary = False
                 body.pop("reasoning")
                 response = await client.post(RESPONSES_URL, json=body, headers={"Authorization": f"Bearer {self.api_key}"})
@@ -150,6 +136,5 @@ class OpenAIResponses(BaseLlm):
                 message = (response.json().get("error") or {}).get("message", "")
             except ValueError:
                 message = ""
-            # The key is only in the request header, never in this message.
             raise OpenAIError(f"OpenAI returned {response.status_code}: {message[:300]}")
         yield from_output(response.json())

@@ -1,8 +1,3 @@
-"""Downloads from addresses we did not choose ourselves (open access PDF links).
-
-Only public http(s) hosts, a size cap, a timeout and every redirect checked again,
-so a link can never make the server call itself or the local network.
-"""
 import ipaddress
 import logging
 import socket
@@ -29,7 +24,6 @@ def _allowed(address):
 
 
 def public_host(url):
-    """True only for http(s) on the normal ports, where every address the name points to is public."""
     try:
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -42,18 +36,15 @@ def public_host(url):
         return False
 
 
+# Checks the address really connected to, against DNS rebinding.
 def _peer_is_public(response):
-    # The name was checked before the request; this checks the address actually connected to,
-    # so a name that changes its answer in between (DNS rebinding) is still caught.
     stream = response.extensions.get("network_stream")
     peer = stream.get_extra_info("server_addr") if stream else None
     return peer is None or _allowed(peer[0])
 
 
 def download(url, client=None, max_bytes=MAX_BYTES):
-    """Return (final_url, content_type, bytes). Raises FetchError for anything unsafe or too big."""
     own = client is None
-    # trust_env off: no proxy settings from the environment can route these requests.
     client = client or web.client(follow_redirects=False, trust_env=False)
     try:
         for _ in range(MAX_REDIRECTS + 1):
@@ -90,14 +81,12 @@ def download(url, client=None, max_bytes=MAX_BYTES):
 
 
 def pdf_text(data, max_pages=40):
-    """Plain text of a PDF. Only reads; never runs anything inside the file."""
     if not data.startswith(b"%PDF"):
         raise FetchError("Not a PDF")
     from io import BytesIO
 
     from pypdf import PdfReader
 
-    # pypdf warns about every font it cannot fully decode; the text is still usable.
     logging.getLogger("pypdf").setLevel(logging.ERROR)
     try:
         reader = PdfReader(BytesIO(data))
@@ -109,6 +98,5 @@ def pdf_text(data, max_pages=40):
         try:
             texts.append(page.extract_text() or "")
         except Exception:
-            # One broken or oversized page (pypdf stops at its safety limits) must not lose the rest.
             continue
     return "\n".join(texts)

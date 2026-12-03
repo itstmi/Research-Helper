@@ -1,5 +1,3 @@
-"""Gmail for live reviews: sign-in with Google, send from the researcher's own mailbox,
-and read replies only in the threads the agents started."""
 import base64
 import logging
 import os
@@ -32,8 +30,6 @@ class GmailRevoked(GmailError):
 
 
 class TokenBox:
-    """Encrypts refresh tokens at rest with AES-GCM. The key lives only in backend/.env."""
-
     def __init__(self, key_b64):
         key = base64.b64decode(key_b64) if key_b64 else b""
         if len(key) != 32:
@@ -49,7 +45,6 @@ class TokenBox:
             raw = base64.b64decode(sealed)
             return self.aead.decrypt(raw[:12], raw[12:], b"gmail").decode()
         except (InvalidTag, ValueError) as error:
-            # TOKEN_KEY changed or the row is damaged: treat it like a removed connection.
             raise GmailRevoked("The stored Gmail token cannot be read, connect Gmail again") from error
 
 
@@ -63,13 +58,11 @@ class Gmail:
         except ValueError:
             self.box = None
         self.http = web.client(timeout=timeout)
-        self._access = {}  # researcher id -> (access token, expires at)
+        self._access = {}
 
     @property
     def configured(self):
         return bool(self.client_id and self.client_secret and self.box)
-
-    # Sign-in
 
     def auth_url(self, state, login_hint=None):
         params = {
@@ -118,8 +111,6 @@ class Gmail:
         except GmailError:
             log.warning("Could not reach Google to revoke a token, it was deleted here anyway")
 
-    # Tokens
-
     def seal(self, refresh_token):
         return self.box.seal(refresh_token)
 
@@ -148,8 +139,6 @@ class Gmail:
     def forget(self, researcher_id):
         self._access.pop(researcher_id, None)
 
-    # Gmail API
-
     def _call(self, method, path, access, **kwargs):
         try:
             response = self.http.request(method, f"{API}{path}", headers={"Authorization": f"Bearer {access}"}, **kwargs)
@@ -171,7 +160,6 @@ class Gmail:
         return self._call("POST", "/messages/send", access, json=body)
 
     def message_header(self, access, message_id, name):
-        """Best effort. Returns None if Gmail cannot answer, so a sent email is never treated as unsent."""
         try:
             data = self._call("GET", f"/messages/{message_id}?format=metadata&metadataHeaders={name}", access)
         except GmailError:
@@ -190,7 +178,6 @@ class Gmail:
 
 
 def read_message(message):
-    """Pull sender, subject, plain text and attachment references out of a Gmail API message."""
     payload = message.get("payload", {})
     headers = {h["name"].lower(): h["value"] for h in payload.get("headers", [])}
     texts, htmls, attachments = [], [], []
@@ -201,7 +188,6 @@ def read_message(message):
         if part.get("filename") and body.get("attachmentId"):
             attachments.append({"name": part["filename"], "id": body["attachmentId"]})
         elif mime in ("text/plain", "message/delivery-status") and body.get("data"):
-            # A delivery report (RFC 3464) names the address that failed and whether it failed for good.
             texts.append(base64.urlsafe_b64decode(body["data"]).decode("utf-8", "replace"))
         elif mime == "text/html" and body.get("data"):
             htmls.append(base64.urlsafe_b64decode(body["data"]).decode("utf-8", "replace"))

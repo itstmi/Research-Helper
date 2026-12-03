@@ -1,9 +1,3 @@
-"""Look up papers the way the agents see them: every source tried, where the text came from,
-the data statement and every line with an email.
-
-Usage: python scripts/check_paper.py 10.xxxx/yyyy [10.xxxx/zzzz ...]
-       python scripts/check_paper.py --topic "words" [how many]   (open access papers outside PMC)
-"""
 import sys
 from pathlib import Path
 

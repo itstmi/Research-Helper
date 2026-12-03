@@ -17,7 +17,6 @@ CORE_URL = "https://api.core.ac.uk/v3"
 EUTILS_URL = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
 DATACITE_URL = "https://api.datacite.org"
 
-# Where research data is published. A link to one of these in a paper points at the data itself.
 DATA_HOSTS = {
     "zenodo.org": "Zenodo", "datadryad.org": "Dryad", "figshare.com": "Figshare", "osf.io": "OSF",
     "dataverse.harvard.edu": "Harvard Dataverse", "data.mendeley.com": "Mendeley Data", "github.com": "GitHub",
@@ -34,7 +33,6 @@ _URL_RE = re.compile(r"https?://[^\s<>\"')\]]+", re.IGNORECASE)
 _DOI_IN_TEXT_RE = re.compile(r"\b(10\.\d{4,9}/[^\s<>\"')\]]+)", re.IGNORECASE)
 _IN_PAPER_RE = re.compile(r"\b(?:(?:in|within)\s+(?:this|the)\s+(?:published\s+)?(?:article|paper|manuscript)"
                           r"|(?:supplementary|supporting)\s+(?:information|materials?|files?|data|tables?))", re.IGNORECASE)
-# A paper read while a source was failing is read again after this long, so a passing outage never decides it.
 RETRY_AFTER_SECONDS = 3600
 
 UPON_REQUEST_PATTERNS = [
@@ -44,14 +42,12 @@ UPON_REQUEST_PATTERNS = [
     r"available\s+from\s+the\s+(?:corresponding\s+)?authors?",
 ]
 _UPON_REQUEST_RE = re.compile("|".join(UPON_REQUEST_PATTERNS), re.IGNORECASE)
-# Inside a data statement any wording of "on request" is enough ("made available to interested researchers upon request").
 _ON_REQUEST_RE = re.compile(r"\b(?:up)?on\s+(?:a\s+)?(?:reasonable\s+|justified\s+|written\s+)?request|\brequests?\s+(?:to|from)\s+the\s+"
                             r"(?:corresponding\s+)?authors?|contact(?:ing)?\s+the\s+(?:corresponding\s+)?authors?", re.IGNORECASE)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 
 
 def failure(error):
-    """Short reason for the paper's record: the status code when there is one."""
     response = getattr(error, "response", None)
     if response is not None:
         return f"{type(error).__name__} {response.status_code}"
@@ -79,11 +75,9 @@ class OpenAlex:
         response.raise_for_status()
         return response.json()
 
-    # Single lookups by DOI are free on OpenAlex.
     def get_work(self, doi):
         path = f"/works/doi:{normalise_doi(doi)}"
         summary = summarise_work(self._get(path))
-        # Evidence for the event log; never includes the API key.
         summary["source_url"] = f"{OPENALEX_URL}{path}"
         return summary
 
@@ -98,7 +92,6 @@ class OpenAlex:
         return [w for w in works if w["doi"] != normalise_doi(exclude_doi)][:limit]
 
     def search_works(self, topic, limit=25, page=1):
-        """Articles that match a topic, with abstracts so an agent can judge relevance."""
         path = "/works"
         params = {
             "search": topic,
@@ -118,7 +111,6 @@ class OpenAlex:
 
 
 def rebuild_abstract(inverted):
-    """OpenAlex stores abstracts as word -> positions."""
     if not inverted:
         return ""
     words = sorted((pos, word) for word, positions in inverted.items() for pos in positions)
@@ -190,7 +182,6 @@ class EuropePMC:
 
 
 def pmc_oai_full_text(pmcid, client):
-    """Fallback to NCBI's PMC OAI-PMH service. The old base URL redirects to the current one."""
     digits = pmcid.upper().removeprefix("PMC")
     response = client.get(PMC_OAI_URL, follow_redirects=True, params={
         "verb": "GetRecord",
@@ -208,7 +199,6 @@ def _text(element):
 
 def parse_jats(xml_text):
     root = ET.fromstring(xml_text)
-    # OAI responses wrap JATS in namespaces; drop them so tag lookups work the same way.
     for node in root.iter():
         if isinstance(node.tag, str) and "}" in node.tag:
             node.tag = node.tag.split("}", 1)[1]
@@ -257,7 +247,6 @@ def parse_jats(xml_text):
 
 _HEADING = (r"(?:data\s+availability(?:\s+statement)?|availability\s+of\s+data(?:\s+and\s+materials?)?"
             r"|data\s+sharing(?:\s+statement)?|data\s+access(?:ibility)?\s+statement)")
-# A heading counts when a colon follows it, or when it starts a line (a section title in a PDF).
 _STATEMENT_RE = re.compile(rf"(?:({_HEADING})\s*:|^[ \t]*(?:\d+(?:\.\d+)*\.?\s*)?({_HEADING})[ \t]*\.?[ \t]*$|^[ \t]*({_HEADING})[ \t]*\.?[ \t]+(?=[A-Z]))",
                            re.IGNORECASE | re.MULTILINE)
 _STATEMENT_END_RE = re.compile(
@@ -270,7 +259,6 @@ _DATA_WORD_RE = re.compile(r"\b(data|dataset|datasets|data\s*sets|raw\s+files?|m
 
 
 def find_data_statement(text):
-    """The data availability statement in plain text (PDFs, repository text), if the paper has one."""
     text = text or ""
     for match in _STATEMENT_RE.finditer(text):
         heading = next(g for g in match.groups() if g)
@@ -283,19 +271,16 @@ def find_data_statement(text):
 
 
 def parse_tei(xml_text):
-    """Plain text of a TEI XML file (OpenAlex's parsed copy of a PDF)."""
     root = ET.fromstring(xml_text)
     return "\n".join(" ".join("".join(node.itertext()).split()) for node in root.iter()
                      if isinstance(node.tag, str) and node.tag.split("}")[-1] in ("titleStmt", "author", "p", "head", "note", "email"))
 
 
 def _clauses(text):
-    """Sentences and clauses. A full stop inside a number, DOI or web address does not split."""
     return [c for c in re.split(r"(?<![0-9/])[.;](?=\s|[A-Z]|$)|\n", text or "") if c.strip()]
 
 
 def data_host(url):
-    """The repository a URL belongs to, matched on the real host name (zenodo.org.evil.example is not Zenodo)."""
     try:
         parts = urlsplit(url)
     except ValueError:
@@ -311,13 +296,10 @@ def data_host(url):
 
 
 def safe_link(url):
-    """Only http(s) links ever reach the researcher's page."""
     return url if isinstance(url, str) and url.lower().startswith(("https://", "http://")) else None
 
 
 def data_links_in(statement, article_doi):
-    """Links to published data written in a data availability statement: repository addresses and
-    dataset DOIs, plus the article itself when the statement says the data are in it or its supplement."""
     links, seen = [], set()
 
     def add(url, label, source):
@@ -343,8 +325,6 @@ def data_links_in(statement, article_doi):
 
 
 class DataCite:
-    """Datasets registered with a DOI that name the article as related (Zenodo, Dryad, Figshare and more)."""
-
     def __init__(self, client=None):
         self.client = client or web.client()
 
@@ -390,7 +370,6 @@ class _TextOnly(HTMLParser):
 
 
 def html_text(data):
-    """Visible text of a web page, with mailto addresses kept."""
     parser = _TextOnly()
     parser.feed(data.decode("utf-8", "replace"))
     lines = (" ".join(line.split()) for line in "".join(parser.parts).splitlines())
@@ -398,9 +377,6 @@ def html_text(data):
 
 
 class WebSearch:
-    """Google Search through Gemini (grounding). Returns only the pages Google found; the agents never
-    trust an address from the model's answer, they must read it on the page itself."""
-
     def __init__(self, api_key, model):
         self.api_key, self.model = api_key, model
 
@@ -423,28 +399,21 @@ class WebSearch:
         return pages
 
 
-# "Not publicly available, but available on request" is the most common offer of all, so a "not" only counts
-# in its own part of the sentence: the parts are split at these words.
 _CONTRAST_RE = re.compile(r"\b(?:but|however|although|though|whereas)\b", re.IGNORECASE)
 
 
 def _part_around(sentence, start, end):
-    """The part of a sentence, between contrast words, that holds the span start:end."""
     before = [m.end() for m in _CONTRAST_RE.finditer(sentence, 0, start)]
     after = _CONTRAST_RE.search(sentence, end)
     return sentence[before[-1] if before else 0:after.start() if after else len(sentence)]
 
 
 def _only_code(part):
-    """The offer is about code, software or a questionnaire, not about data."""
     return bool(_CODE_ONLY_RE.search(part)) and not _DATA_WORD_RE.search(part)
 
 
 def find_upon_request(text, in_data_statement=False):
-    """A sentence offering data on request. Offers of other things (code, coefficients) do not count,
-    unless the text is the paper's data availability statement, where every offer is about data."""
     if in_data_statement:
-        # Each clause on its own: "The code is available on request; the data are not shared" is not an offer of data.
         for clause in _clauses(text):
             for match in _ON_REQUEST_RE.finditer(clause):
                 part = _part_around(clause, match.start(), match.end())
@@ -454,7 +423,6 @@ def find_upon_request(text, in_data_statement=False):
     for match in _UPON_REQUEST_RE.finditer(text or ""):
         start = max(0, match.start() - 200)
         end = min(len(text), match.end() + 100)
-        # The sentence that holds the match must talk about data.
         sentence_start = max(text.rfind(".", start, match.start()), text.rfind("\n", start, match.start())) + 1
         sentence_end = min([i for i in (text.find(".", match.end()), text.find("\n", match.end())) if i != -1] or [end])
         sentence = text[sentence_start:sentence_end]
@@ -465,7 +433,6 @@ def find_upon_request(text, in_data_statement=False):
 
 
 def email_in_source(email, source_text):
-    """True only if the exact address is written in the source text."""
     if not email or not source_text:
         return False
     found = {e.lower().rstrip(".") for e in _EMAIL_RE.findall(source_text)}
@@ -473,8 +440,6 @@ def email_in_source(email, source_text):
 
 
 class Crossref:
-    """Backup for paper details when OpenAlex has no record. Never gives emails or full text."""
-
     def __init__(self, mailto, client=None):
         self.mailto = mailto
         self.client = client or web.client()
@@ -500,8 +465,6 @@ class Crossref:
 
 
 class Unpaywall:
-    """Legal free copies of a paper, from publishers and repositories, in every field."""
-
     def __init__(self, email, client=None):
         self.email = email
         self.client = client or web.client()
@@ -521,15 +484,12 @@ class Unpaywall:
 
 
 class Core:
-    """Full text harvested from university and subject repositories, in every field."""
-
     def __init__(self, api_key=None, client=None):
         self.client = client or web.client()
         self.headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     def full_text(self, doi):
         doi = normalise_doi(doi)
-        # CORE answers /search/works with a redirect to the address with a trailing slash.
         response = self.client.get(f"{CORE_URL}/search/works/", headers=self.headers,
                                    params={"q": f'doi:"{doi}"', "limit": 5}, follow_redirects=True)
         if response.status_code in (404, 429):
@@ -541,9 +501,7 @@ class Core:
                 return {"text": work["fullText"], "url": url or f"https://core.ac.uk/works/{work.get('id')}"}
         return None
 
-
     def discover(self, doi):
-        """CORE's own lookup of a full text link for a DOI, searching CORE and outside sources."""
         response = self.client.post(f"{CORE_URL}/discover", headers=self.headers, json={"doi": normalise_doi(doi)},
                                     follow_redirects=True)
         if response.status_code in (404, 429):
@@ -553,8 +511,6 @@ class Core:
 
 
 class PubMed:
-    """PubMed records often keep author emails in the affiliation, even for paywalled papers."""
-
     def __init__(self, email, client=None):
         self.client = client or web.client()
         self.params = {"tool": "research_helper", "email": email} if email else {}
@@ -579,9 +535,6 @@ class PubMed:
 
 
 class LivePapers:
-    """Builds one common paper record from every source we have, so the agents see the same shape
-    whatever the field. Each text keeps the address it came from, so a saved email can be traced."""
-
     def __init__(self, openalex, europe_pmc=None, crossref=None, unpaywall=None, core=None, pubmed=None,
                  datacite=None, download=None, pdf_text=None):
         self.openalex = openalex
@@ -603,8 +556,7 @@ class LivePapers:
         if paper is None or (expires is not None and expires < time.monotonic()):
             paper = self._load(doi)
             if paper is None:
-                return None  # Not cached, so a passing network error is retried next time.
-            # Kept for good when every source answered; read again later when one of them failed.
+                return None
             self.cache[doi] = (paper, time.monotonic() + RETRY_AFTER_SECONDS if paper["source_errors"] else None)
         return paper
 
@@ -636,7 +588,6 @@ class LivePapers:
             "reported": {}, "source_url": work["source_url"], "text": work["title"] or "", "statement": None,
             "full_text_found": False, "full_text_source": None, "is_oa": work.get("is_oa"),
             "sources": [], "tried": tried,
-            # A source that failed (not one that simply had nothing), so the record may be missing a part.
             "source_errors": any(t["source"] == "OpenAlex" for t in tried),
         }
         self._from_pmc(doi, work, paper)
@@ -665,14 +616,12 @@ class LivePapers:
             except (httpx.HTTPError, ValueError) as error:
                 tried.append({"source": "DataCite", "result": failure(error)})
                 paper["source_errors"] = True
-        # A link the researcher can open: the free copy we read, or the paper's own page.
         readable = paper["full_text_found"] and paper["full_text_source"] != "OpenAlex copy"
         paper["fulltext_url"] = safe_link(paper["source_url"] if readable else work.get("oa_url")) or f"https://doi.org/{doi}"
         paper["fulltext_is_free"] = bool(readable or work.get("oa_url"))
         return paper
 
     def author_works(self, author_id, exclude_doi):
-        """The author's newest open access papers, where a newer email may be printed."""
         return self.openalex.author_works(author_id, exclude_doi)
 
     def _use(self, paper, name, url, text, statement=None):
@@ -700,8 +649,6 @@ class LivePapers:
         self._use(paper, "Europe PMC", url, parsed["full_text"], " ".join(parsed["data_statements"]) or None)
 
     def _from_openalex_copy(self, work, paper):
-        """OpenAlex keeps its own copy of many open access papers, also when the publisher blocks downloads.
-        Each download is paid from the daily OpenAlex budget, so it is the last place we look."""
         from research_helper.fetch import FetchError
         work_id = work["openalex_id"].rstrip("/").rsplit("/", 1)[-1]
         url = f"https://content.openalex.org/works/{work_id}.grobid-xml"
@@ -709,7 +656,6 @@ class LivePapers:
             _, _, data = self.download(f"{url}?api_key={self.openalex.api_key}")
             text = parse_tei(data.decode("utf-8", "replace"))
         except (FetchError, ET.ParseError) as error:
-            # The address with the key is never written anywhere; only the reason is kept.
             paper["tried"].append({"source": "OpenAlex copy", "result": str(error) or type(error).__name__})
             return
         if len(text.strip()) > 500:

@@ -1,4 +1,3 @@
-
 from google.adk.agents import LlmAgent
 from google.adk.tools.agent_tool import AgentTool
 
@@ -205,9 +204,6 @@ THINKING_LEVELS = {"minimal", "low", "medium", "high"}
 
 
 def _planner(name=None):
-    """Ask the models for a short summary of their thinking, so the agent view can show why each step was taken,
-    and set how deeply a Gemini agent thinks (config.THINKING_LEVELS). OpenAI models get the summary through
-    openai_llm. Set THINKING_SUMMARIES=0 to turn the summaries off."""
     level = config.THINKING_LEVELS.get(name, "") if name else ""
     if level not in THINKING_LEVELS or config.AGENT_MODELS.get(name, "").startswith("openai:"):
         level = ""
@@ -225,8 +221,6 @@ def _planner(name=None):
 
 
 def usage_callback(record):
-    """An ADK after-model callback that hands each model call's token counts to record(agent, in, out) and
-    writes the answer to the run trace. It runs inside every agent, specialists included, so nothing is missed."""
     def after_model(callback_context, llm_response):
         trace.record_response(callback_context.agent_name, llm_response)
         usage = llm_response.usage_metadata
@@ -237,7 +231,6 @@ def usage_callback(record):
 
 
 def after_tool(tool, args, tool_context, tool_response):
-    """Every tool result, including what a specialist agent answered, goes to the run trace."""
     trace.step(tool_context.agent_name, "tool_result", getattr(tool, "name", None), tool_response)
     return None
 

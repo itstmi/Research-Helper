@@ -1,4 +1,3 @@
-"""The transport papers: each reply exercises one of the agents' harder cases."""
 from datetime import timedelta
 
 from research_helper import sandbox_data as s
@@ -90,7 +89,6 @@ def test_every_address_is_unique_and_reserved():
 
 
 def test_referral_flow_end_to_end(tmp_path):
-    """Arif points to his data manager. Her address is saved from his reply, her first email waits, then data comes."""
     from research_helper.tools import Context, approve_review, build_tools
     db = Database(tmp_path / "t.db")
     researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789",

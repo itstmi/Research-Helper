@@ -143,7 +143,6 @@ def test_a_bounce_that_arrives_while_the_agents_work_is_read_in_the_same_tick(tm
         calls = 0
 
         def fetch_new(self):
-            # Nothing at the start of the round; the bounce lands while the orchestrator sends the email.
             self.calls += 1
             return [{"case_id": case, "message_id": 9}] if self.calls == 2 else []
 
@@ -198,7 +197,6 @@ def test_runs_keep_a_trace_with_input_steps_and_time(tmp_path):
     assert len(runs) == 1 and runs[0]["input"] == "Case id 1" and runs[0]["seconds"] is not None
     assert [s["kind"] for s in runs[0]["steps"]] == ["thinking", "tool_call"]
     assert trace.CURRENT.get() is None
-    # The run's in-memory session is dropped once the run ends, so the server's memory does not grow.
     assert deleted == ["x"]
 
 
@@ -218,14 +216,14 @@ def test_a_run_without_a_decision_retries_once_then_goes_to_the_researcher(tmp_p
     runs = []
 
     async def silent_wake(case_id, reason):
-        runs.append(case_id)  # the agent ends without set_next_step
+        runs.append(case_id)
 
     engine.wake = silent_wake
 
     async def go():
         Engine.slots = asyncio.Semaphore(4)
         await engine.tick()
-        await engine.tick()  # not due again for an hour, so nothing runs
+        await engine.tick()
         db.skip_time(2)
         await engine.tick()
 

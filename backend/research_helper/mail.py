@@ -13,13 +13,10 @@ from research_helper.gmail import GmailError, GmailRevoked, read_message
 log = logging.getLogger(__name__)
 
 SANDBOX_DOMAIN = "@example.org"
-# A made-up reply can name a date: {date+18} is 18 days after our email, written the way people write dates.
 DATE_TOKEN_RE = re.compile(r"\{date\+(\d+)\}")
 
 
 class SandboxMail:
-    """Mailbox for demo mode. Fake authors answer on a schedule; the clock can be moved forward."""
-
     def __init__(self, db, files_dir):
         self.db = db
         self.files_dir = files_dir
@@ -28,8 +25,6 @@ class SandboxMail:
         return True
 
     def send(self, case_id, to, subject, body, kind="request", message_id=None, attachment=None):
-        """Send now. Pass message_id to send a message that was waiting for approval.
-        attachment is (filename, bytes), only for the researcher's own replies."""
         if not to.lower().endswith(SANDBOX_DOMAIN):
             raise ValueError("Sandbox mode only sends to example.org addresses")
         if message_id:
@@ -61,7 +56,6 @@ class SandboxMail:
         return message_id
 
     def fetch_new(self):
-        """Deliver replies whose time has come. Returns the new incoming message ids."""
         delivered = []
         for item in self.db.take_due_sandbox_replies():
             reply = item["reply"]
@@ -73,14 +67,10 @@ class SandboxMail:
         return delivered
 
     def notify(self, researcher, case_id, subject, body):
-        """The sandbox never emails anyone; the note is only logged, as live would email it."""
         self.db.log_event("mailbox", "researcher_notified", {"subject": subject, "sent": False}, case_id=case_id)
 
 
 class LiveMail:
-    """Real email for live reviews, through each researcher's own Gmail.
-    Only threads the agents started are read; nothing else in the mailbox is stored."""
-
     def __init__(self, db, gmail, files_dir):
         self.db = db
         self.gmail = gmail
@@ -100,7 +90,6 @@ class LiveMail:
             return self.gmail.access_token(account)
         except GmailRevoked:
             self.gmail.forget(account["researcher_id"])
-            # Access was removed on Google's side. Forget the token so the account page says so.
             self.db.delete_gmail_account(account["researcher_id"])
             self.db.log_event("mailbox", "gmail_disconnected", {"reason": "Google no longer accepts the connection"})
             raise
@@ -117,12 +106,10 @@ class LiveMail:
             email["To"] = to
             email["Subject"] = subject
             if thread and thread["last_header_id"]:
-                # Follow-ups stay in the same conversation in the author's inbox.
                 email["In-Reply-To"] = thread["last_header_id"]
                 email["References"] = thread["last_header_id"]
             email.set_content(body)
             if attachment:
-                # Only the researcher's own reply carries a file: their signed agreement or protocol.
                 name, content = attachment
                 kind_, _, sub = (mimetypes.guess_type(name)[0] or "application/octet-stream").partition("/")
                 email.add_attachment(content, maintype=kind_, subtype=sub, filename=name)
@@ -136,7 +123,7 @@ class LiveMail:
             self.gmail.forget(researcher["id"])
             raise
 
-        # From here the email has left. Record it first so it can never be sent twice.
+        # Recorded first so it is never sent twice.
         if message_id:
             self.db.update_message(message_id, status="sent")
         else:
@@ -147,8 +134,6 @@ class LiveMail:
         return message_id
 
     def notify(self, researcher, case_id, subject, body):
-        """A short note to the researcher's own mailbox when a paper needs them or data arrived.
-        It goes from their Gmail to the same address, so nobody else sees it. A failure never stops the agents."""
         try:
             account = self._account(researcher["id"])
             email = EmailMessage()
@@ -163,7 +148,6 @@ class LiveMail:
                               case_id=case_id)
 
     def fetch_new(self):
-        """Read new messages in the agents' own threads. Returns the new incoming message ids."""
         delivered = []
         for row in self.db.list_gmail_threads():
             try:
@@ -179,13 +163,11 @@ class LiveMail:
                     seen.append(message["id"])
                     if "SENT" not in message.get("labelIds", []):
                         delivered.append(self._store_reply(access, row["case_id"], message))
-                    # Saved after every message, so a failure later never stores the same reply twice.
                     self.db.mark_gmail_seen(row["id"], seen)
             except GmailRevoked:
                 self.gmail.forget(row["researcher_id"])
                 log.warning("Gmail access stopped for thread %s", row["id"])
             except Exception:
-                # One bad thread must not stop the others or the agents.
                 log.warning("Could not read Gmail thread %s", row["id"], exc_info=True)
         return delivered
 
@@ -198,8 +180,6 @@ class LiveMail:
                 content = self.gmail.attachment(access, message["id"], item["id"])
                 store_file(self.db, self.files_dir, case_id, item["name"], content, message_id=message_id)
             except Exception as error:
-                # Any problem with one attachment is recorded and skipped; it must never stop the reply being
-                # marked as read, or the same reply would be stored again on every check.
                 reason = str(error) if isinstance(error, (ValueError, GmailError)) else "the file could not be read"
                 self.db.log_event("mailbox", "file_skipped", {"name": item["name"], "reason": reason}, case_id=case_id)
         return {"case_id": case_id, "message_id": message_id}

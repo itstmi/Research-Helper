@@ -1,7 +1,3 @@
-"""Run the sandbox demo: fake review, fake papers, fake authors, a clock that moves forward.
-
-Usage: python scripts/run_sandbox.py [number_of_papers] [--approve]
-"""
 import asyncio
 import logging
 import os
@@ -22,7 +18,6 @@ FILES = config.SANDBOX_DEMO_FILES
 REVIEW = "Interventions in South Asian clinical trials"
 
 
-# USD per million tokens (input, output), from the official price pages, 29 Nov 2026.
 PRICES = {
     "gemini-3.8-flash": (0.75, 3.75), "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50),
     "gpt-6.1-terra": (1.00, 5.00), "gpt-6-luna": (0.10, 0.50), "gpt-6.2-sol": (2.00, 10.00),

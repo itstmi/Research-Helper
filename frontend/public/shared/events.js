@@ -1,4 +1,3 @@
-// Turns raw agent events into plain sentences. Used by the dashboard and the agent view.
 const WHO = {
   orchestrator: "Orchestrator",
   paper_finder: "Paper finder",
@@ -36,10 +35,8 @@ const VERDICTS = {
   unclear: "Data checked: the files need your look.",
 };
 
-// Joined pieces of text each end with a full stop.
 const sentence = (t) => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
 
-// The paper a step is about, by title when the page knows it.
 function paperName(event, titles) {
   const title = titles && titles[event.case_id];
   if (!title) return event.case_id ? "a paper" : "the review";
@@ -95,19 +92,16 @@ export function describe(event, titles = {}) {
                why: [d.summary, d.contact_closed ? `${d.contact_closed} will not be written to again` : null,
                      d.sent_to_researcher ? "Passed to you" : null].filter(Boolean).map(sentence).join(" ") };
     case "data_checked":
-      // Older checks had only complete true or false.
       return { ...base, icon: "🧪", text: VERDICTS[d.verdict] || (d.complete ? VERDICTS.complete : VERDICTS.partial),
                why: [d.summary, d.missing ? `Missing: ${d.missing}` : null, d.gaps,
                      d.paper_says ? `The paper says: "${d.paper_says}"` : null].filter(Boolean).map(sentence).join(" ") };
     case "decision": {
-      // Agents sometimes name a decision like a code word (reminder_sent); show it as words.
       const text = /^[a-z]+(_[a-z]+)+$/.test(d.decision || "")
         ? d.decision.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase()) + "." : d.decision;
       const where = d.state ? ` Now: ${STATE_WORDS[d.state] || "working"}.` : "";
       return { ...base, icon: "🧭", text, why: `${d.reason || ""}${where}`.trim() };
     }
     case "next_step":
-      // Kept for older reviews, which logged the next step apart from the decision.
       return { ...base, icon: "⏳", text: `Next: ${STEP_WORDS[d.step] || d.step}, ${STATE_WORDS[d.state] || "working"}.`, why: d.reason };
     case "approved_email":
       return { ...base, icon: "✅", text: `Approved the email to ${d.to}.` };
@@ -134,7 +128,6 @@ export function describe(event, titles = {}) {
   }
 }
 
-// Events worth showing to the researcher in "Recent" (not every internal step).
 export const RECENT_ACTIONS = new Set([
   "paper_added", "search_finished", "data_route", "reply_received", "contact_saved", "awaiting_approval", "email_sent",
   "reply_labelled", "data_checked", "approved_email", "decision", "answered_author", "handled_myself", "closed_by_researcher",

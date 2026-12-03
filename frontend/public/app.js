@@ -23,25 +23,19 @@ const STATES = {
   none: { text: "no data offered", tone: "" },
 };
 
-// Which group a paper is in: its data route once the orchestrator has read it.
 const GROUPS = [
   ["reading", "Being read"], ["found", "Data found"], ["request", "Upon request"], ["none", "No data offered"],
 ];
 function group(c) {
   if (c.data_route) return c.data_route;
-  // Rows saved before data routes existed still land in a group.
   if (["waiting_reply", "waiting_researcher", "data_received"].includes(c.state)) return "request";
   return c.state === "closed" ? "none" : "reading";
 }
-// Only web addresses become links, never script or data URLs.
 const safeHref = (url) => (/^https?:\/\//i.test(url || "") ? url : null);
-// For the coloured bar: request papers keep their request state, the others their group.
-// Data that came in with a part missing has its own colour, so it is never counted as complete.
 function lane(c) {
   if (c.data_route === "request" && c.state === "data_received" && c.data_check === "partial") return "partial";
   return c.data_route === "request" ? c.state : group(c);
 }
-// Paper titles by case id, so steps name the paper instead of a number.
 const titlesOf = (cases) => Object.fromEntries(cases.map((c) => [c.id, c.title || c.doi]));
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -53,8 +47,6 @@ function pill(caseState) {
   return el("span", { class: `pill ${s.tone}` }, s.text);
 }
 
-// Each page load gets a number. A slow page that finishes after the reader has
-// already moved on must not paint over the page they opened.
 function current() { const seq = state.seq; return () => seq === state.seq; }
 
 function show(...nodes) {
@@ -71,7 +63,6 @@ function emptyState(title, text, action) {
   return el("section", { class: "empty-state" }, el("h2", {}, title), el("p", {}, text), action || null);
 }
 
-// Wide screens put live information for the page in a column on the right.
 function withSide(main, side, page) {
   return el("div", { class: "with-side" }, el("div", { class: "main-col" }, main),
     el("aside", { class: "side-col", "aria-label": "About this page and live information" }, guideCard(page), side));
@@ -155,10 +146,6 @@ function reviewPicker(review) {
       state.reviews.map((r) => el("option", { value: r.id, selected: r.id === review.id }, r.title))));
 }
 
-// Login and signup
-// One page holds both forms. Switching flips the card and swaps the story text,
-// the rest of the page stays where it is.
-
 const STORY = {
   login: {
     title: "Need the data behind every paper? Let the agents get it.",
@@ -187,7 +174,6 @@ function passwordField(name, autocomplete, extra = {}) {
   return { input, box: el("span", { class: "secret" }, input, eye) };
 }
 
-// Cloudflare Turnstile, the "are you human" check on the login and sign-up forms. Every token is used once.
 function humanCheck() {
   const box = el("div", { class: "human-check" });
   let widget = null;
@@ -205,14 +191,11 @@ function humanCheck() {
   return { box, render, token, reset };
 }
 
-// Sends a form with a fresh human check, then clears the check so a second try gets a new one.
 async function withHumanCheck(check, data, send) {
   data.turnstile_token = check.token();
   try { await send(data); } finally { check.reset(); }
 }
 
-// The last character of an ORCID iD is a check digit (ISO 7064 MOD 11-2), so a mistyped iD is caught here.
-// The server checks it again.
 function orcidLooksRight(orcid) {
   const digits = orcid.replaceAll("-", "");
   if (!/^\d{15}[\dX]$/.test(digits)) return false;
@@ -226,7 +209,6 @@ function checkOrcid(orcid) {
   if (!orcidLooksRight(orcid.trim())) throw new Error("This ORCID iD has a typing mistake: please check it against your ORCID record.");
 }
 
-// Under the ORCID field: where to get one, for researchers who do not have it yet.
 const orcidHint = () => el("small", { class: "field-hint" }, "No ORCID iD yet? ",
   el("a", { href: "https://orcid.org/register", target: "_blank", rel: "noopener" }, "Register at orcid.org"),
   ", then enter it here.");
@@ -330,7 +312,6 @@ function flipTo(page, side, first = false) {
   page.dataset.side = side;
   clearTimeout(page.flipTimer);
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return swap();
-  // On a phone the card may be partly off screen, bring its top into view first.
   if (card.getBoundingClientRect().top < 0) card.scrollIntoView({ behavior: "smooth", block: "start" });
   story.classList.add("swap");
   flip.style.height = `${flip.offsetHeight}px`;
@@ -348,8 +329,6 @@ function flipTo(page, side, first = false) {
 
 function loginPage() { authPage("login"); }
 function signupPage() { authPage("signup"); }
-
-// New review
 
 async function newReviewPage() {
   setChrome("new");
@@ -401,7 +380,6 @@ async function newReviewPage() {
         Object.assign(body, { input_kind: "topic", topic: data.topic.trim(), paper_target: Number(data.paper_target) || 25 });
       } else {
         body.input_kind = data.marked ? "marked" : "dois";
-        // One paper per line; the server finds the DOI in each line, whether it is bare, a link or "doi: ...".
         if (!sandbox()) body.dois = data.dois.split(/\n+/).map((line) => line.trim()).filter(Boolean);
       }
       const created = await api("/api/reviews", { method: "POST", body });
@@ -436,8 +414,6 @@ function headTools(review) {
     el("button", { type: "button", class: "quiet", onclick: () => { location.hash = "#/new"; } }, "New review"));
 }
 
-// Dashboard
-
 function progressStrip(cases) {
   const order = ["found", "data_received", "partial", "waiting_researcher", "waiting_reply", "working", "new", "reading", "closed", "none"];
   const sorted = [...cases].sort((a, b) => order.indexOf(lane(a)) - order.indexOf(lane(b)));
@@ -455,7 +431,6 @@ function card(n, what, go, href, lit = false) {
     el("span", { class: "n" }, n), el("span", { class: "what" }, what), go ? el("span", { class: "go" }, go) : null);
 }
 
-// A live page that refreshes by itself stops and shows the login page when the sign-in has ended.
 const SIGNED_OUT = Symbol("signed out");
 function signedOut(error) {
   if (error?.status !== 401) return null;
@@ -471,7 +446,6 @@ function feedLine(e, titles) {
     el("div", {}, el("span", { class: "who" }, d.who), d.text, d.why ? el("span", { class: "why" }, d.why) : null));
 }
 
-// The newest decisions first; past the first three they fold away so the paper page stays short.
 function decisionsFeed(events, titles) {
   const lines = events.map((e) => feedLine(e, titles));
   if (lines.length <= 3) return el("div", { class: "feed" }, lines);
@@ -479,7 +453,6 @@ function decisionsFeed(events, titles) {
     el("details", { class: "more-lines" }, el("summary", {}, `Show all ${lines.length}`), lines.slice(3)));
 }
 
-// One button moves the clock straight to the next thing that will happen, so every click does real work.
 function sandboxClock(feed, onMoved) {
   const next = feed.next || { kind: "done", what: "Nothing more happens on its own" };
   const canMove = !feed.busy && (next.kind === "later" || next.kind === "due");
@@ -493,7 +466,6 @@ function sandboxClock(feed, onMoved) {
       e.target.disabled = true;
       try { await api(`/api/reviews/${state.reviewId}/advance`, { method: "POST", body: { to_next: true } }); }
       catch (error) {
-        // Leave the reason on screen for a moment before the page refreshes.
         status.textContent = error.message;
         setTimeout(onMoved, 4000);
         return;
@@ -513,14 +485,11 @@ async function dashboardData(review) {
         api(`/api/reviews/${review.id}/cases`),
         api(`/api/reviews/${review.id}/pending`),
         api(`/api/reviews/${review.id}/events`),
-        // Only the run headings are needed here, so ask for steps past any id there can be.
         api(`/api/reviews/${review.id}/runs?after_step=999999999`),
       ])
     : [[], { emails: [] }, { events: [], busy: false, clock: null }, { runs: [] }];
 }
 
-// The page is drawn once. While the agents work only the numbers, lists and clock are
-// redrawn in place, so an open guide card, its scroll and any message stay where they are.
 async function dashboardPage() {
   setChrome("dashboard");
   const still = current();
@@ -548,7 +517,6 @@ async function dashboardPage() {
     const fresh = await dashboardData(review).catch(signedOut);
     if (fresh === SIGNED_OUT || !still()) return;
     if (fresh) fillDashboard(slots, review, fresh, refresh);
-    // Keep watching even when the agents look idle: a reply or a search can start work again.
     state.poll = setTimeout(refresh, !fresh || fresh[2].busy ? 4000 : 10000);
   };
   fillDashboard(slots, review, data, refresh);
@@ -561,7 +529,6 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
   const ready = cases.filter((c) => group(c) === "found").length + count("data_received");
   const waiting = pending.emails.length;
   const titles = titlesOf(cases);
-  // The same line for the same paper (a wait, then another wait) shows once, at its newest time, with a count.
   const groups = new Map();
   for (const e of feed.events.filter((x) => RECENT_ACTIONS.has(x.action)).reverse()) {
     const key = `${e.case_id}|${describe(e).text}`;
@@ -586,7 +553,6 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
           el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
       }))
     : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"));
-  // Recent shows what happened. This side shows the agents themselves: who worked, on what, how long and why.
   const lastRuns = (runs?.runs || []).slice(-4).reverse();
   slots.feed.replaceChildren(
     el("p", { class: `agents-now${feed.busy ? " busy" : ""}`, role: "status" }, feed.busy ? "Working now" : "Resting until the next reply or date"),
@@ -602,15 +568,12 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
 const AGENT_NAMES = { orchestrator: "Orchestrator", paper_finder: "Paper finder" };
 const shortTitle = (t) => (t && t.length > 60 ? `${t.slice(0, 59).trimEnd()}…` : t || "a paper");
 
-// Papers
-
 function stepTracker(step, small = false) {
   const at = STEPS.findIndex(([s]) => s === step);
   return el("ol", { class: `steps${small ? " small" : ""}`, "aria-label": `Step: ${step}` },
     STEPS.map(([s, label], i) => el("li", { class: i < at ? "done" : i === at ? "now" : "" }, el("span", {}, label))));
 }
 
-// The filters a link can ask for: a group, a request state inside "Upon request", or everything ready.
 function papersFilter(query) {
   const params = new URLSearchParams(query);
   const show = params.get("show");
@@ -626,7 +589,6 @@ function dataLinks(links) {
 }
 
 function fullTextLink(c) {
-  // A plain DOI page is already shown next to it, so only a real full text link counts.
   const plain = c.fulltext_url && /^https?:\/\/(dx\.)?doi\.org\//i.test(c.fulltext_url);
   return safeHref(c.fulltext_url) && !plain ? el("a", { class: "faint", href: c.fulltext_url, target: "_blank", rel: "noopener" }, "Free full text") : null;
 }
@@ -819,7 +781,6 @@ async function paperPage(id) {
 
 const ROLE_WORDS = { corresponding: "corresponding author", coauthor: "co-author", editor: "journal editor" };
 
-// The data checker's last verdict, in a sentence above the files.
 function checkNote(events) {
   const last = events.filter((e) => e.action === "data_checked").at(-1);
   if (!last) return null;
@@ -827,8 +788,6 @@ function checkNote(events) {
   return el("p", { class: `check-note ${last.detail.verdict || ""}` }, el("strong", {}, d.text), " ", d.why || "");
 }
 
-// A paper that needs the researcher: what the author asked, and the three things the researcher can do.
-// The agents never sign or send a form; the researcher's own message and file go from their own mailbox.
 function needsYouPanel(data) {
   const c = data.case;
   const asked = data.messages.filter((m) => m.direction === "in").at(-1);
@@ -857,7 +816,6 @@ function needsYouPanel(data) {
     act(e.target, body);
   } }, to ? `Send to ${to.email}` : "No working address");
   const unclear = data.events.filter((e) => e.action === "data_checked").at(-1)?.detail.verdict === "unclear";
-  // Why the code handed the paper over, when it did: an unsure reading of a reply, or agents that stopped.
   const handed = data.events.filter((e) => e.action === "needs_you").at(-1);
   return el("section", { class: "panel approve-here needs-you" },
     el("h2", {}, "This paper needs you"),
@@ -877,7 +835,6 @@ function needsYouPanel(data) {
     result);
 }
 
-// A settled paper whose data has arrived: the researcher can still name a missing part, and the agents ask for it.
 function askMorePanel(data) {
   const c = data.case;
   const refused = data.messages.some((m) => m.direction === "in" && m.label === "refused")
@@ -902,9 +859,6 @@ function askMorePanel(data) {
     result);
 }
 
-// Emails waiting for approval
-
-// Sends some or all waiting emails of a review. ids = null sends all and lets later emails follow the same pattern.
 async function sendApproved(reviewId, ids, button, result, after) {
   button.disabled = true;
   try {
@@ -976,7 +930,6 @@ async function emailsPage() {
   }
   const result = el("div", { class: "approve-result", role: "status" });
   const again = () => { if (location.hash === "#/emails") route(); };
-  // The same button at the top and the bottom, so a long list does not hide it.
   const topResult = el("div", { class: "approve-result", role: "status" });
   const approveAll = (out) => el("button", { type: "button", disabled: !canSend,
     onclick: (e) => sendApproved(review.id, null, e.target, out, again) },
@@ -1001,8 +954,6 @@ async function emailsPage() {
     el("div", { class: "row actions" }, approve, result),
   ], side, "emails"));
 }
-
-// PRISMA report
 
 async function reportPage() {
   setChrome("report");
@@ -1038,7 +989,6 @@ async function reportPage() {
     try { await navigator.clipboard.writeText(r.methods_text); e.target.textContent = "Copied"; }
     catch { e.target.textContent = "Select the text and copy it"; }
   } }, "Copy text");
-  // Drawn like a PRISMA flow diagram: the main path goes down, those who drop out branch to the right.
   const box = (n, label, href, tone = "") => el("a", { class: `pbox ${tone}`, href }, el("strong", {}, n), el("span", {}, label));
   show(withSide([
     head("PRISMA item 9", "Counted from the record of requests and replies, not written by the AI. Check it before you use it.", review ? reviewPicker(review) : null),
@@ -1070,9 +1020,7 @@ async function reportPage() {
 
 const KIND_WORDS = { request: "request", reminder: "reminder", coauthor: "co-author", editor: "editor", reply: "follow-up" };
 
-// The study table as a CSV file the researcher can open in Excel or attach to their review records.
 function downloadReport(review, r) {
-  // A cell that starts like a formula is kept as text, so opening the file in Excel never runs it.
   const cell = (v) => {
     const text = String(v ?? "");
     return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
@@ -1090,8 +1038,6 @@ function downloadReport(review, r) {
   link.click();
   setTimeout(() => { URL.revokeObjectURL(link.href); link.remove(); }, 1000);
 }
-
-// Account
 
 const GMAIL_RESULT = {
   connected: ["ok", "Gmail is connected. Approved emails now go out from your mailbox."],
@@ -1113,7 +1059,6 @@ function mailboxPanel(act) {
     try {
       await api("/api/gmail/disconnect", { method: "POST" });
       state.emailConnected = false; state.gmail = null;
-      // Drop any "connected" notice from the address before drawing again.
       if (location.hash === "#/account") route(); else location.hash = "#/account";
     } catch (error) { status.textContent = error.message; e.target.disabled = false; }
   } }, "Disconnect");
@@ -1155,7 +1100,6 @@ async function accountPage(query = "") {
   ], side, "account"));
 }
 
-// Deleting the account removes everything at once. Typing the login email first means it never happens by a slip.
 function deletePanel(m) {
   const input = el("input", { type: "email", autocomplete: "off", placeholder: m.email, "aria-label": "Type your email to confirm" });
   const result = el("p", { class: "approve-result", role: "status" });
@@ -1181,7 +1125,6 @@ function deletePanel(m) {
     el("div", { class: "row actions" }, button, result));
 }
 
-// Account details: shown as a list, with an Edit button that turns it into a form saved on the server.
 function profilePanel(m, initials, saved = false) {
   const panel = el("section", { class: "panel profile" });
   const view = () => panel.replaceChildren(
@@ -1226,8 +1169,6 @@ function initialsOf(name) {
   return name.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
 }
 
-// About: the whole system in plain words, then a closed card for every page
-
 function aboutPage() {
   setChrome("about");
   const pages = ["dashboard", "new", "papers", "emails", "report", "account", "agents"];
@@ -1271,9 +1212,7 @@ function aboutPage() {
   );
 }
 
-// One card open at a time. The open card takes the whole row below its neighbours, so no gap is left beside it.
 function aboutCards(items) {
-  // Every card keeps its place. The open card's text appears in one wide panel under the row it sits in.
   const panel = el("div", { class: "side-panel guide about-detail", role: "region" });
   const cards = items.map(({ key, title }) => el("details", { class: "side-panel guide about-card", "data-key": key },
     el("summary", {}, el("span", {}, title), el("span", { class: "chev", "aria-hidden": "true" }))));
@@ -1301,8 +1240,6 @@ function aboutCards(items) {
   requestAnimationFrame(place);
   return grid;
 }
-
-// Mode and router
 
 function switchMode(mode) {
   setMode(mode);

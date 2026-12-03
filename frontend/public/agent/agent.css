@@ -15,7 +15,6 @@
 .agent-side { margin-top: 0; }
 .lamps { grid-template-columns: repeat(2, 1fr); }
 .lamps .lamp.wide { grid-column: 1 / -1; }
-/* One card per agent run: why it started, its input, every step, its decision */
 .runs { min-height: 320px; display: grid; gap: 16px; }
 .run { padding: 16px 18px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
 .run.live { border-color: var(--lamp); }

@@ -1,10 +1,3 @@
-"""Delete one account from the terminal, the same way the Account page does, for an account nobody can log in to.
-
-    python scripts/delete_account.py 3
-
-Stop the API first (systemctl stop research-helper-api) so no agent is working on the account, and start it
-again afterwards. The script shows the account's name and asks for it to be typed before anything is deleted.
-"""
 import sys
 from pathlib import Path
 

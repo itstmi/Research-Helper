@@ -193,9 +193,6 @@ CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
 """
 
 
-# Columns added after the first release. Older database files get them on start.
-# Settings stored per row id. Every key is made here, so a typo fails loudly instead of reading an empty
-# setting, and a reused id and a deleted account clear the same keys.
 REVIEW_SETTINGS = {"approved": "review_{}_approved", "search_seen": "search_seen_{}", "search_count": "search_count_{}"}
 CASE_SETTINGS = {name: f"case_{{}}_{name}" for name in ("allowed", "policy", "stalls", "ask_more", "route_wait", "wake_before_reply")}
 MESSAGE_SETTINGS = {"pending_to": "pending_to_{}"}
@@ -216,22 +213,16 @@ def message_key(message_id, name):
     return MESSAGE_SETTINGS[name].format(message_id)
 
 ADDED_COLUMNS = [
-    # How the researcher gave the papers: a topic, a list of DOIs, or DOIs already marked "upon request".
     ("reviews", "input_kind", "TEXT NOT NULL DEFAULT 'dois'"),
     ("reviews", "topic", "TEXT"),
     ("reviews", "paper_target", "INTEGER"),
-    # none, searching or done; only topic reviews search.
     ("reviews", "search_state", "TEXT NOT NULL DEFAULT 'none'"),
     ("cases", "origin", "TEXT NOT NULL DEFAULT 'dois'"),
-    # found (data already public), request (ask the authors) or none (neither); set by the orchestrator.
     ("cases", "data_route", "TEXT"),
     ("cases", "fulltext_url", "TEXT"),
     ("events", "review_id", "INTEGER REFERENCES reviews(id)"),
-    # complete, partial or unclear: the data checker's verdict on the files received.
     ("cases", "data_check", "TEXT"),
-    # active, bounced or refused. Code never writes to a bounced or refused address again.
     ("contacts", "status", "TEXT NOT NULL DEFAULT 'active'"),
-    # author (data received) or researcher (a signed form or protocol the researcher sent).
     ("files", "origin", "TEXT NOT NULL DEFAULT 'author'"),
 ]
 
@@ -250,15 +241,12 @@ class Database:
                     added.add((table, column))
             conn.executescript(SCHEMA)
             if ("cases", "data_route") in added:
-                # Cases from before data routes: anything with an email out was a request, a closed case
-                # without one offered no data. The rest is decided when the orchestrator next wakes it.
                 conn.execute("UPDATE cases SET data_route = 'request' WHERE id IN "
                              "(SELECT case_id FROM messages WHERE direction = 'out')")
                 conn.execute("UPDATE cases SET data_route = 'none' WHERE data_route IS NULL AND state = 'closed'")
 
     @staticmethod
     def copy_file(source, target):
-        """Copy a whole database file safely, even while it is in use."""
         with closing(sqlite3.connect(source)) as src, closing(sqlite3.connect(target)) as dst:
             src.backup(dst)
 
@@ -276,7 +264,6 @@ class Database:
         finally:
             conn.close()
 
-    # Time can be moved forward in sandbox mode, so every timestamp goes through here.
     def now(self):
         offset = float(self.get_setting("clock_offset_hours", "0"))
         return datetime.now(timezone.utc) + timedelta(hours=offset)
@@ -311,7 +298,6 @@ class Database:
             return cur.lastrowid
 
     def mirror_researcher(self, researcher):
-        """Copy an account into another database with the same id (used by the sandbox)."""
         with self.connect() as conn:
             conn.execute(
                 "INSERT INTO researchers (id, email, name, orcid, institution, supervisor, created_at) "
@@ -339,10 +325,8 @@ class Database:
             ).fetchone()
         return dict(row) if row else None
 
-    # Session times use the real clock, not the sandbox clock.
     def add_session(self, token_hash, researcher_id, expires_at):
         with self.connect() as conn:
-            # Expired logins are of no use, so they are cleared whenever someone logs in.
             conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (datetime.now(timezone.utc).isoformat(),))
             conn.execute("INSERT INTO sessions (token_hash, researcher_id, expires_at) VALUES (?, ?, ?)",
                          (token_hash, researcher_id, expires_at))
@@ -391,8 +375,6 @@ class Database:
 
     @staticmethod
     def _clear_stale(conn, new_id, patterns):
-        """SQLite may give a new row the id of a deleted one. Settings kept by id must not carry over to it
-        (a new review must never start already approved)."""
         conn.executemany("DELETE FROM settings WHERE key = ?", [(p.format(new_id),) for p in patterns])
 
     def get_review_by_id(self, review_id):
@@ -455,7 +437,6 @@ class Database:
         return [dict(r) for r in rows]
 
     def list_review_papers(self, review_id):
-        """DOI and title of every paper in a review."""
         with self.connect() as conn:
             rows = conn.execute("SELECT doi, title FROM cases WHERE review_id = ?", (review_id,)).fetchall()
         return [dict(r) for r in rows]
@@ -466,7 +447,6 @@ class Database:
                                 (review_id, state)).fetchone()["n"]
 
     def next_wake_case(self, review_id, skip_states):
-        """The paper of a review that wakes first, leaving out papers in skip_states. None if none waits."""
         with self.connect() as conn:
             row = conn.execute(
                 f"SELECT id, next_wake_at, title, doi, step, state FROM cases WHERE review_id = ? "
@@ -516,7 +496,6 @@ class Database:
             raise ValueError(f"Unknown case fields: {sorted(unknown)}")
         if not fields:
             return
-        # Column names come only from the allow-list above, values are bound.
         assignments = ", ".join(f"{name} = ?" for name in fields)
         values = list(fields.values()) + [self._stamp(), case_id]
         with self.connect() as conn:
@@ -565,8 +544,6 @@ class Database:
             conn.execute("UPDATE messages SET contact_id = ? WHERE id = ?", (contact_id, message_id))
 
     def update_message(self, message_id, status=None, label=None, external_id=None):
-        # A draft that is sent later takes the send time, so the daily cap and the 14 day reminder
-        # count from when it really went out.
         sent_at = self._stamp() if status == "sent" else None
         with self.connect() as conn:
             conn.execute(
@@ -600,7 +577,6 @@ class Database:
         return [dict(r) for r in rows]
 
     def count_sent_since(self, since_iso, researcher_id=None):
-        """Emails sent since a time. With a researcher, only that researcher's mailbox counts."""
         sql = ("SELECT COUNT(*) AS n FROM messages m JOIN cases c ON c.id = m.case_id JOIN reviews r ON r.id = c.review_id "
                "WHERE m.direction = 'out' AND m.status = 'sent' AND m.created_at >= ?")
         params = [since_iso]
@@ -612,7 +588,6 @@ class Database:
         return row["n"]
 
     def list_waiting_emails(self, researcher_id, review_id):
-        """Emails of one review that wait for the researcher's approval."""
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT m.* FROM messages m JOIN cases c ON c.id = m.case_id JOIN reviews r ON r.id = c.review_id "
@@ -628,7 +603,6 @@ class Database:
                 "WHERE c.review_id = ? AND m.status = 'awaiting_approval'", (review_id,)).fetchone()["n"]
 
     def last_sent_kind(self, case_id):
-        """The kind of the last email that went out on a paper (request, reminder, ...), or None."""
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT kind FROM messages WHERE case_id = ? AND direction = 'out' AND status = 'sent' "
@@ -645,7 +619,6 @@ class Database:
             return cur.lastrowid
 
     def list_files(self, case_id, origin="author"):
-        """Files of a case. By default only those the authors sent; origin researcher lists what the researcher sent."""
         with self.connect() as conn:
             rows = conn.execute("SELECT * FROM files WHERE case_id = ? AND origin = ? ORDER BY id",
                                 (case_id, origin)).fetchall()
@@ -659,7 +632,6 @@ class Database:
             )
 
     def next_sandbox_reply(self, review_id):
-        """The next sandbox reply still to arrive in a review: due_at, reply (text), title, doi. None if there is none."""
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT q.due_at, q.reply, c.title, c.doi FROM sandbox_queue q JOIN cases c ON c.id = q.case_id "
@@ -698,7 +670,6 @@ class Database:
             events.append(item)
         return events
 
-    # Gmail connection. The refresh token arrives here already encrypted.
     def save_gmail_account(self, researcher_id, email, refresh_token_encrypted):
         with self.connect() as conn:
             conn.execute(
@@ -725,7 +696,6 @@ class Database:
                          (state_hash, researcher_id, datetime.now(timezone.utc).isoformat(timespec="seconds")))
 
     def take_oauth_state(self, state_hash):
-        """Use a state once. Returns the researcher id, or None if unknown or older than 15 minutes."""
         cutoff = (datetime.now(timezone.utc) - timedelta(minutes=15)).isoformat(timespec="seconds")
         with self.connect() as conn:
             row = conn.execute("SELECT * FROM oauth_states WHERE state_hash = ?", (state_hash,)).fetchone()
@@ -754,7 +724,6 @@ class Database:
             conn.execute("DELETE FROM gmail_threads WHERE researcher_id = ?", (researcher_id,))
 
     def list_gmail_threads(self):
-        # Closed papers too: an author often answers weeks later, and that reply or file must not be lost.
         with self.connect() as conn:
             rows = conn.execute("SELECT t.* FROM gmail_threads t JOIN cases c ON c.id = t.case_id").fetchall()
         return [dict(r) for r in rows]
@@ -763,7 +732,6 @@ class Database:
         with self.connect() as conn:
             conn.execute("UPDATE gmail_threads SET seen_ids = ? WHERE id = ?", (json.dumps(seen_ids), thread_row_id))
 
-    # Agent runs, for the agent view. Times use the workspace clock, the length uses the real clock.
     def start_run(self, agent, reason, input_text, review_id=None, case_id=None):
         with self.connect() as conn:
             cur = conn.execute("INSERT INTO runs (review_id, case_id, agent, reason, input, started_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -780,8 +748,6 @@ class Database:
             conn.execute("UPDATE runs SET seconds = ?, error = ? WHERE id = ?", (round(seconds, 1), error, run_id))
 
     def list_runs(self, review_id, researcher_id, after_step=0, limit=20):
-        """The newest runs of a review, oldest first, each with its steps newer than after_step.
-        A page that polls passes the last step id it has, so only new steps travel. A run still going has no seconds yet."""
         with self.connect() as conn:
             runs = [dict(r) for r in conn.execute(
                 "SELECT u.*, c.title AS paper_title, c.doi AS paper_doi FROM runs u LEFT JOIN cases c ON c.id = u.case_id "
@@ -795,9 +761,6 @@ class Database:
         return runs[::-1]
 
     def delete_researcher(self, researcher_id):
-        """Remove a researcher and everything that belongs to them from this database.
-        Returns the paths of their stored files so the caller can delete them from disk.
-        Rows are picked with subqueries, so even a very large account is deleted in one go."""
         reviews = "SELECT id FROM reviews WHERE researcher_id = :r"
         cases = f"SELECT id FROM cases WHERE review_id IN ({reviews})"
         runs = f"SELECT id FROM runs WHERE case_id IN ({cases}) OR review_id IN ({reviews})"
@@ -810,7 +773,6 @@ class Database:
             keys += [p.format(row[0]) for row in conn.execute(cases, arg) for p in CASE_KEYS]
             keys += [p.format(row[0]) for row in conn.execute(
                 f"SELECT id FROM messages WHERE case_id IN ({cases})", arg) for p in MESSAGE_KEYS]
-            # Children first, so every foreign key is satisfied.
             conn.execute(f"DELETE FROM run_steps WHERE run_id IN ({runs})", arg)
             conn.execute(f"DELETE FROM runs WHERE id IN ({runs})", arg)
             conn.execute(f"DELETE FROM events WHERE case_id IN ({cases}) OR review_id IN ({reviews})", arg)
@@ -819,7 +781,6 @@ class Database:
             conn.execute(f"DELETE FROM cases WHERE id IN ({cases})", arg)
             conn.execute(f"DELETE FROM reviews WHERE id IN ({reviews})", arg)
             conn.executemany("DELETE FROM settings WHERE key = ?", [(k,) for k in keys])
-            # Account level log lines that name the person's mailbox.
             for email in {row["email"] for row in (person, account) if row}:
                 conn.execute("DELETE FROM events WHERE case_id IS NULL AND review_id IS NULL AND agent = 'researcher' "
                              "AND json_extract(detail, '$.email') = ?", (email,))
@@ -829,7 +790,6 @@ class Database:
         return paths
 
     def keep_only_researcher(self, researcher_id):
-        """Remove every other researcher's records. Used once when the old shared sandbox is split."""
         others = "SELECT c.id FROM cases c JOIN reviews r ON r.id = c.review_id WHERE r.researcher_id != ?"
         with self.connect() as conn:
             keys = [p.format(row[0]) for row in conn.execute("SELECT id FROM reviews WHERE researcher_id != ?",

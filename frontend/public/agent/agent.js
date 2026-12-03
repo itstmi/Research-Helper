@@ -3,9 +3,6 @@ import { SITE } from "/shared/config.js";
 import { getMode } from "/shared/mode.js";
 import { guideCard } from "/shared/guides.js";
 
-// The agent view shows how the agents work, run by run: what each one was given, what it thought, which tools it
-// called with what, what came back and what it decided. The website shows the results; this page shows the work.
-
 const AGENTS = [
   { id: "paper_finder", icon: "📚", name: "Paper finder", job: "Finds papers that fit your topic", wide: true },
   { id: "orchestrator", icon: "🧭", name: "Orchestrator", job: "Owns each paper and picks the next step" },
@@ -16,12 +13,11 @@ const AGENTS = [
 const NAMES = Object.fromEntries(AGENTS.map((a) => [a.id, a.name]));
 const ICONS = Object.fromEntries(AGENTS.map((a) => [a.id, a.icon]));
 
-// The logo leads back to the main site; its address comes from config.js.
 document.querySelector(".logo")?.setAttribute("href", SITE);
 const log = document.getElementById("log");
 const statusLine = document.getElementById("status");
 const lamps = Object.fromEntries(AGENTS.map((a) => [a.id, { node: null, count: 0, timer: null }]));
-const cards = new Map(); // run id -> { node, steps, timeNode }
+const cards = new Map();
 let reviewId = null;
 let lastStep = 0;
 let filter = "all";
@@ -50,7 +46,6 @@ function buildFilters() {
   }, name)));
 }
 
-// One agent at a time: its steps only, and only the runs it took part in.
 function applyFilter() {
   for (const card of cards.values()) {
     let any = filter === "all";
@@ -78,7 +73,6 @@ function parse(content) {
   try { return JSON.parse(content); } catch { return content; }
 }
 
-// Tool arguments as short "name: value" lines; long text (an email body) keeps its line breaks.
 function args(value) {
   if (!value || typeof value !== "object") return el("pre", { class: "args" }, String(value ?? ""));
   return el("dl", { class: "args" }, Object.entries(value).map(([k, v]) => [
@@ -176,7 +170,6 @@ async function start() {
     document.body.classList.add("in-sandbox");
     document.getElementById("mode").hidden = false;
   }
-  // Built once. A retry only asks the server again.
   if (!document.querySelector(".lamp")) {
     buildLamps();
     buildFilters();
@@ -185,7 +178,6 @@ async function start() {
   try {
     const reviews = await api("/api/reviews");
     if (!reviews.length) {
-      // Connected but nothing to show yet. Look again every 15 seconds so a new review appears by itself.
       statusLine.textContent = "Connected, no review yet";
       log.replaceChildren(el("p", { class: "empty" }, "No review yet. Start one on ", el("a", { href: SITE }, new URL(SITE).host)));
       timer = setTimeout(start, 15000);

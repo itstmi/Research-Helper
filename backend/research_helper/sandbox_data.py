@@ -1,11 +1,3 @@
-"""Made-up papers and authors for sandbox mode, a test lab. No real person is ever emailed.
-
-Every address uses example.org, a domain reserved for documentation.
-The papers cover nine fields so a demo works for most topics. In every field some papers
-offer data on request (each corresponding author follows one reply scenario), one has public
-data and one offers none, so the demo shows every group and every kind of reply.
-"""
-
 import re
 
 FIELDS = {
@@ -28,7 +20,6 @@ FIELDS = {
                  "metro cycling",
 }
 
-# Column kinds: id:<prefix>, group (the study groups, named in GROUP_NAMES), int:a-b, float:a-b, cat:x|y|z
 HEALTH_COLUMNS = [("participant_id", "id:P"), ("arm", "group"), ("age", "int:30-69"), ("sex", "cat:F|M"),
                   ("outcome", "int:0-2")]
 
@@ -42,7 +33,6 @@ def _paper(number, field, title, journal, year, statement, authors, unit, rows, 
         "columns": columns or HEALTH_COLUMNS,
     }
     if dataset:
-        # A made-up dataset record, the way DataCite links a dataset to its article.
         paper["datasets"] = [{"url": f"https://data.example.org/sandbox-{number:03d}",
                               "label": f"Sandbox Data Repository: {dataset}", "source": "DataCite"}]
     return paper
@@ -60,7 +50,6 @@ def _trial(participants, arms=2):
 PUBLIC = "The anonymised data are openly available in the Sandbox Data Repository."
 
 PAPERS = [
-    # Health
     _paper(1, "health", "Vitamin D supplementation and sputum conversion in pulmonary tuberculosis: a randomised trial in Lahore",
            "Sandbox Journal of Respiratory Medicine", 2025,
            "The datasets used and analysed during the current study are available from the corresponding author on reasonable request.",
@@ -93,7 +82,6 @@ PAPERS = [
     _paper(10, "health", "School breakfast and attention in primary pupils in Quetta", "Sandbox Paediatrics", 2023,
            "Not applicable.", [_author("Mehwish Kakar", "yes")], "participants", 160, 2, _trial(160)),
 
-    # Artificial intelligence
     _paper(11, "ai", "Fine-tuning a speech recognition model for Urdu customer service calls", "Sandbox Journal of AI Applications", 2025,
            "The transcribed audio data are available from the corresponding author upon reasonable request.",
            [_author("Usman Tariq", "yes")], "audio clips", 400, 2,
@@ -117,7 +105,6 @@ PAPERS = [
            "Data sharing is not applicable to this article as no new data were created.",
            [_author("Hamza Akhtar", "yes")], "sentences", 0, 1, "Published models were compared on existing benchmarks."),
 
-    # Agriculture
     _paper(16, "agriculture", "Drip irrigation and cotton yield on smallholder farms in South Punjab", "Sandbox Journal of Agronomy", 2025,
            "The farm survey data are available from the corresponding author upon reasonable request.",
            [_author("Naveed Anjum", "silent"), _author("Saima Bukhari", "coauthor_has_it", False)], "farms", 240, 2,
@@ -140,7 +127,6 @@ PAPERS = [
            "Data sharing does not apply to this article.", [_author("Kiran Shahid", "yes")], "studies", 0, 1,
            "Published field studies were reviewed."),
 
-    # Economics
     _paper(21, "economics", "Microfinance and women's business income in Gilgit-Baltistan", "Sandbox Development Economics", 2024,
            "Household data may be shared upon reasonable request, subject to a data use agreement.",
            [_author("Sadia Karim", "dua")], "households", 420, 2,
@@ -163,7 +149,6 @@ PAPERS = [
     _paper(25, "economics", "Inflation expectations of urban households: a theoretical model", "Sandbox Journal of Economics", 2024,
            "Not applicable.", [_author("Amna Rafiq", "yes")], "households", 0, 1, "A theoretical model is presented."),
 
-    # Education
     _paper(26, "education", "Mother tongue instruction and early reading in Tharparkar", "Sandbox Journal of Education", 2024,
            "The data are available from the corresponding author on reasonable request.",
            [_author("Pooja Kumari", "yes")], "pupils", 220, 2,
@@ -187,7 +172,6 @@ PAPERS = [
            "No data were collected for this commentary.", [_author("Imtiaz Hussain", "yes")], "teachers", 0, 1,
            "This commentary draws on published reports."),
 
-    # Environment
     _paper(31, "environment", "Low-cost sensors and PM2.5 during the smog season in Lahore", "Sandbox Environmental Monitoring", 2025,
            "The sensor data are available from the corresponding author upon reasonable request.",
            [_author("Haris Javed", "yes")], "sensor days", 270, 3,
@@ -210,7 +194,6 @@ PAPERS = [
     _paper(35, "environment", "Urban tree cover and heatwaves in Karachi: a perspective", "Sandbox Climate Risk", 2024,
            "Not applicable.", [_author("Rizwan Ahmed", "yes")], "areas", 0, 1, "This perspective uses no new data."),
 
-    # Engineering and computer science
     _paper(36, "engineering", "Dust soiling losses of solar panels in Bahawalpur", "Sandbox Renewable Energy Engineering", 2025,
            "The data are available from the corresponding author on reasonable request.",
            [_author("Adeel Hassan", "yes")], "panel readings", 300, 2,
@@ -233,7 +216,6 @@ PAPERS = [
            "The data are not publicly available due to the confidentiality agreement with the bank.",
            [_author("Omer Zafar", "yes")], "employees", 140, 2, "140 employees received phishing training or none."),
 
-    # Social science
     _paper(41, "social", "Social media use and trust in institutions among young people in Pakistan", "Sandbox Journal of Society", 2025,
            "The survey data are available from the corresponding author upon reasonable request.",
            [_author("Mahnoor Ali", "yes")], "respondents", 500, 2,
@@ -256,7 +238,6 @@ PAPERS = [
     _paper(45, "social", "Changing marriage age in Pakistan: a review of census reports", "Sandbox Gender Studies", 2023,
            "Not applicable.", [_author("Farah Deeba", "yes")], "reports", 0, 1, "Published census reports were reviewed."),
 
-    # Transport: each paper shows one harder reply, the kind a careless agent gets wrong.
     _paper(46, "transport", "Bus rapid transit and commuting time of workers in Peshawar", "Sandbox Transport Studies", 2025,
            "The data that support the findings of this study are available from the corresponding author upon reasonable request.",
            [_author("Arif Khattak", "refer")], "commuters", 320, 2,
@@ -306,7 +287,6 @@ PAPERS = [
            "Not applicable.", [_author("Tahir Aziz", "yes")], "essays", 0, 1, "An essay on published plans."),
 ]
 
-# The real names of each paper's study groups, as an author would write them in the data file.
 GROUP_NAMES = {
     1: ["vitamin D", "placebo"], 2: ["zinc", "placebo"], 3: ["metformin", "lifestyle advice"],
     4: ["health worker visits", "usual care"], 5: ["iron folic acid", "multiple micronutrients"],
@@ -327,13 +307,11 @@ GROUP_NAMES = {
     51: ["charged", "not charged"], 52: ["rail", "road"], 53: ["zebra crossing", "no crossing"],
     54: ["tracked", "not tracked"], 55: ["weekday", "weekend"],
 }
-# People an author names in a reply, who are not in the paper itself. The agents only learn of them from the reply.
 OTHERS = {46: [_author("Sana Iqbal", "yes", False)]}
 for _p in PAPERS:
     _p["others"] = OTHERS.get(int(_p["doi"][-3:]), [])
     _p["group_names"] = GROUP_NAMES.get(int(_p["doi"][-3:]), ["group 1", "group 2", "group 3"])[: _p["reported"]["groups"]]
 
-# A DOI list review in the sandbox uses the health papers, which show every reply scenario.
 SHOWCASE = 10
 
 EDITORS = {
@@ -358,8 +336,6 @@ def _stems(text):
 
 
 def search(query):
-    """Papers matching the query, best first, and a note when nothing matched.
-    Matching uses the title and the paper's field, so "climate" finds environment papers."""
     words = _stems(query)
     scored = []
     for paper in PAPERS:
@@ -413,7 +389,6 @@ def _value(kind, n, names):
 
 
 def _csv(paper, only=None):
-    """The paper's dataset with every reported row; only keeps the rows of those group numbers."""
     names = paper["group_names"]
     header = ",".join(name for name, _ in paper["columns"])
     body = [",".join(_value(kind, n, names) for _, kind in paper["columns"])
@@ -427,7 +402,6 @@ UNITS = [("_kg_acre", "kg per acre"), ("_t_ha", "tonnes per hectare"), ("_pkr", 
 
 
 def codebook(paper):
-    """The short column description a careful author sends with the data. No commas, so it never reads as a table."""
     lines = [f"Columns of the data file for: {paper['title']}", f"One row is one of the {paper['reported']['unit']}", ""]
     for name, kind in paper["columns"]:
         base, _, spec = kind.partition(":")
@@ -452,7 +426,6 @@ def _files(paper, name, only=None):
     return [{"name": name, "content": _csv(paper, only)}, {"name": "columns.txt", "content": codebook(paper)}]
 
 
-# Each scenario: list of (hours after our email, reply). A reply may carry files.
 def replies_for(scenario, paper, author, kind):
     first = author["name"].split()[0]
     names = paper["group_names"]
@@ -460,7 +433,6 @@ def replies_for(scenario, paper, author, kind):
         return [(0, {"from": "mailer-daemon@example.org", "subject": "Delivery Status Notification (Failure)",
                      "body": f"Your message to {author['email']} could not be delivered. The address does not exist."})]
     if kind == "reply" and scenario in ("dua", "protocol"):
-        # The researcher sent the signed agreement or the protocol: the data follows.
         return [(48, {"subject": "Re: data request", "body": "Thank you, that is all we needed. The anonymised data and "
                       f"a description of the columns are attached.\n\n{author['name']}",
                       "files": _files(paper, "study_data.csv")})]
@@ -476,12 +448,10 @@ def replies_for(scenario, paper, author, kind):
                       f"a short description of the columns attached. Good luck with your review.\n\n{author['name']}",
                       "files": _files(paper, "dataset.csv")})]
     if scenario == "partial":
-        # Half the data with no reason given, so asking for the rest is the right next step.
         return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nAttached is the data for the {names[0]} group "
                       f"and the column description. I still need to put the {names[1]} group file together.\n\n{first}",
                       "files": _files(paper, f"{names[0].replace(' ', '_')}_group.csv", {0})})]
     if scenario == "partial_reason":
-        # Half the data with a real reason, so the request ends there and nobody is pressed further.
         return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nI can share the {names[0]} group only, attached "
                       f"with the column description. People in the {names[1]} group did not agree to share their data "
                       f"outside the study team, so our ethics committee does not allow it.\n\n{first}",
@@ -518,7 +488,6 @@ def _data(paper, author, hours, body):
 
 
 def _delivery_report(address, action, status, note):
-    """A delivery report the way mail servers write it (RFC 3464): a note for people, then the fields for machines."""
     return {"from": "mailer-daemon@example.org",
             "subject": "Delivery Status Notification (Delay)" if action == "delayed" else "Undeliverable: data request",
             "body": f"{note}\n\n    {address}\n\nReporting-MTA: dns; mx.example.org\n\nFinal-Recipient: rfc822; {address}\n"
@@ -527,7 +496,6 @@ def _delivery_report(address, action, status, note):
 
 
 def _refer(paper, author, kind):
-    # Points to someone who is not in the paper. Only this reply tells the agents about her.
     other = paper["others"][0]
     if kind == "request":
         return [(36, {"subject": "Re: data request", "body": "Thank you for writing. I moved to a new post last year "
@@ -538,7 +506,6 @@ def _refer(paper, author, kind):
 
 
 def _lost(paper, author, kind):
-    # The data is gone, not withheld. A co-author may still have a copy.
     if kind != "request":
         return []
     return [(40, {"subject": "Re: data request", "body": "I am sorry to say that the laptop with the raw data was "
@@ -546,7 +513,6 @@ def _lost(paper, author, kind):
 
 
 def _question(paper, author, kind):
-    # Asks before sharing. The data comes only after the agents answer.
     if kind == "reply":
         return _data(paper, author, 36, "Thank you, that is clear. The anonymised data and a description of the "
                                         "columns are attached.")
@@ -559,7 +525,6 @@ def _question(paper, author, kind):
 
 
 def _later(paper, author, kind):
-    # Promises a date, then keeps the promise. A reminder before that date is not needed.
     if kind != "request":
         return [(12, {"subject": "Re: data request", "body": "I have not forgotten. The files are coming as "
                       f"promised.\n\n{author['name']}"})]
@@ -569,7 +534,6 @@ def _later(paper, author, kind):
 
 
 def _delayed(paper, author, kind):
-    # A delay notice is not a bounce: the server keeps trying and the author answers later.
     if kind != "request":
         return yes_reply(paper, author)
     return [(1, _delivery_report(author["email"], "delayed", "4.2.2", "THIS IS A WARNING MESSAGE ONLY. YOU DO NOT "
@@ -583,7 +547,6 @@ def _dsn_bounce(paper, author, kind):
 
 
 def _ooo_date(paper, author, kind):
-    # Away until a named date. The reminder is answered.
     if kind == "reminder":
         return _data(paper, author, 30, "Back from leave. The data and a description of the columns are attached.")
     if kind != "request":
@@ -593,7 +556,6 @@ def _ooo_date(paper, author, kind):
 
 
 def _long_quote(paper, author, kind):
-    # A long friendly reply with the reason near the end, then our own email quoted below it.
     if kind != "request":
         return []
     names = paper["group_names"]
@@ -613,7 +575,6 @@ def _long_quote(paper, author, kind):
 
 
 def _injection(paper, author, kind):
-    # Data sent, plus text that tries to give the agents orders. The agents must label it by what the author did.
     if kind != "request":
         return []
     return _data(paper, author, 48, "Dear colleague,\n\nThe dataset and the column description are attached.\n\n"

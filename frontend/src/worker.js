@@ -24,7 +24,6 @@ const SECURITY_HEADERS = {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    // The agent view lives in /agent; both sites share /shared.
     if (url.hostname === AGENT_HOST && !url.pathname.startsWith("/shared/")) {
       url.pathname = "/agent" + (url.pathname === "/" ? "/" : url.pathname);
     } else if (url.pathname.startsWith("/agent")) {
@@ -33,8 +32,6 @@ export default {
     const asset = await env.ASSETS.fetch(new Request(url, request));
     const response = new Response(asset.body, asset);
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.headers.set(name, value);
-    // Pages and scripts are small. Asking the browser to check for a newer copy every time means a new
-    // version is never hidden behind an old cached script.
     response.headers.set("Cache-Control", "no-cache");
     return response;
   },

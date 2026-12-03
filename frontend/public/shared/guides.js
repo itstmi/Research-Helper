@@ -1,5 +1,3 @@
-// Plain explanations of every page, used by the "About this page" cards and the About page.
-// One idea per line, everyday words, no trailing full stops.
 import { el } from "./api.js";
 
 export const GUIDES = {
@@ -174,7 +172,6 @@ export const STEPS = [
   ["You get the report", "PRISMA item 9 numbers, a table of every study and a methods paragraph made from the record, ready to download"],
 ];
 
-// What protects the researcher and the authors, all of it enforced in code, not only asked of the AI.
 export const SAFEGUARDS = [
   ["Rules in code", "The rules live in the tools the agents use. An email without your details, with a link, to an address that bounced or to an author who said no is refused by the code whatever the AI decides"],
   ["Addresses with proof", "An address is saved only when it is written in a text the agents actually read, and the line where it appears is kept as evidence"],
@@ -193,8 +190,6 @@ export function guideBody(guide) {
     el("dl", {}, guide.parts.map(([t, d]) => [el("dt", {}, t), el("dd", {}, d)])));
 }
 
-// A card that is closed by default, opens in place and scrolls inside itself.
-// Open or closed is remembered for each card.
 export function foldCard(key, title, body, extraClass = "") {
   let open = false;
   try { open = localStorage.getItem(`rh_guide_${key}`) === "open"; } catch {}

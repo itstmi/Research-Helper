@@ -11,12 +11,10 @@ def api(tmp_path_factory):
     os.environ.update({
         "DATABASE_PATH": str(folder / "live.db"),
         "SANDBOX_DIR": str(folder / "sandboxes"),
-        # A path that does not exist, so tests never copy the server's real old sandbox file.
         "LEGACY_SANDBOX_DB": str(folder / "no_legacy_sandbox.db"),
         "FILES_DIR": str(folder / "files"),
         "SIGNUP_CODE": "night owl",
         "TURNSTILE_SECRET": "test-secret",
-        # Empty so tests never use the real Google client from backend/.env.
         "GOOGLE_CLIENT_ID": "", "GOOGLE_CLIENT_SECRET": "", "TOKEN_KEY": "",
     })
     import importlib
@@ -36,7 +34,6 @@ def api(tmp_path_factory):
 @pytest.fixture
 def client(api):
     from fastapi.testclient import TestClient
-    # No "with": the lifespan (Gemini, scheduler) is not started in tests.
     return TestClient(api.app, base_url="https://testserver")
 
 
@@ -158,7 +155,6 @@ def test_account_details_can_be_edited(client):
     signup(client, "edit@uni.edu.pk")
     bad = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "1234", "institution": "AKU"})
     assert bad.status_code == 422
-    # Right shape, wrong last digit: a mistyped ORCID iD.
     typo = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "0000-0002-1825-0098", "institution": "AKU"})
     assert typo.status_code == 422
     saved = client.post("/api/me", json={"name": "Ayesha Khan", "orcid": "0000-0002-1694-233X",
@@ -167,7 +163,6 @@ def test_account_details_can_be_edited(client):
     me = client.get("/api/me").json()["researcher"]
     assert (me["name"], me["orcid"], me["institution"], me["supervisor"], me["email"]) == (
         "Ayesha Khan", "0000-0002-1694-233X", "Aga Khan University", "Dr Saima", "edit@uni.edu.pk")
-    # The sandbox copy follows on the next request.
     client.get("/api/reviews?mode=sandbox")
     from research_helper import api
     assert api.sandbox_for(me["id"]).db.get_researcher(me["id"])["institution"] == "Aga Khan University"
@@ -188,7 +183,7 @@ def test_researcher_answers_a_paper_that_needs_them(client, api):
                    subject="Re: data request", label="dua_required")
 
     url = f"/api/cases/{case['id']}/answer?mode=sandbox"
-    assert client.post(url, json={"action": "send", "note": "Signed form attached."}).status_code == 400  # not waiting yet
+    assert client.post(url, json={"action": "send", "note": "Signed form attached."}).status_code == 400
     db.update_case(case["id"], state="waiting_researcher", next_wake_at=None)
     detail = client.get(f"/api/cases/{case['id']}?mode=sandbox").json()
     assert detail["reply_to"]["email"] == "sana.malik@example.org"
@@ -256,7 +251,6 @@ def test_researcher_deletes_their_account_and_everything_in_it(api):
     assert api.live_db.get_researcher(me["id"]) is None and api.live_db.list_reviews(me["id"]) == []
     assert not db_file.exists() and not (api.config.SANDBOX_DIR / f"researcher_{me['id']}_files").exists()
     assert me["id"] not in api.SANDBOXES
-    # Logging in again is not possible, and the other researcher keeps everything.
     assert me_client.post("/api/login", json={"email": "leaving@uni.edu.pk", "password": "a long enough password",
                                                  "turnstile_token": "ok"}).status_code == 401
     assert [r["id"] for r in stays.get("/api/reviews?mode=sandbox").json()] == [kept.json()["id"]]
@@ -315,7 +309,7 @@ def test_the_researcher_can_ask_for_the_missing_part(client, api):
     first, second = space.db.list_cases(review_id, me["id"])[:2]
     url = f"/api/cases/{first['id']}/ask_more?mode=sandbox"
     note = {"note": "The placebo group is missing"}
-    assert client.post(url, json=note).status_code == 400  # no data has arrived yet
+    assert client.post(url, json=note).status_code == 400
     store_file(space.db, space.files_dir, first["id"], "data.csv", "id,arm\n1,zinc\n")
     space.db.update_case(first["id"], state="closed", step="closed", next_wake_at=None)
     space.db.add_message(first["id"], "out", "Dear author", status="sent", kind="reminder")
@@ -323,7 +317,6 @@ def test_the_researcher_can_ask_for_the_missing_part(client, api):
     case = space.db.get_case(first["id"])
     assert (case["state"], case["step"]) == ("working", "reminder") and case["next_wake_at"]
     assert space.db.get_setting(f"case_{first['id']}_ask_more") == "The placebo group is missing"
-    # After an author said no, nobody on the paper is asked again.
     store_file(space.db, space.files_dir, second["id"], "data.csv", "id,arm\n1,zinc\n")
     space.db.update_case(second["id"], state="data_received")
     space.db.add_message(second["id"], "in", "From: a@example.org\n\nNo more.", status="labelled", label="refused")

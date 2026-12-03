@@ -19,7 +19,6 @@ def setup(tmp_path):
 def test_every_sandbox_paper_has_statement_and_listed_email():
     for paper in sandbox_data.PAPERS:
         text = sandbox_data.full_text(paper)
-        # The detector must agree with how each made-up paper is meant to be grouped.
         offers = "request" in paper["statement"] and not paper.get("datasets")
         assert bool(find_upon_request(paper["statement"], in_data_statement=True)) == offers, paper["doi"]
         for author in paper["authors"]:

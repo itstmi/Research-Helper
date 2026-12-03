@@ -13,17 +13,13 @@ log = logging.getLogger(__name__)
 
 
 def should_try_next_key(error):
-    # 503 is "model overloaded"; paid keys usually still get through.
     if error.code in (401, 403, 429, 500, 503):
         return True
     return error.code == 400 and "API_KEY_INVALID" in str(error)
 
 
 class FallbackGemini(BaseLlm):
-    """Gemini with several API keys, tried in order. Keep the paid key last."""
-
     keys: list[str] = Field(default_factory=list, exclude=True, repr=False)
-    # Free keys sometimes hang under load; give up on them sooner than on the last key.
     key_timeout: float = 25.0
     _models: list[Gemini] = PrivateAttr(default_factory=list)
 
@@ -54,7 +50,6 @@ class FallbackGemini(BaseLlm):
                 log.warning("Gemini key %d failed with %s, trying the next key", index + 1, error.code)
                 last_error = error
                 continue
-            # From here on output has started, so errors are not retried on another key.
             yield first
             async for response in responses:
                 yield response
@@ -63,7 +58,6 @@ class FallbackGemini(BaseLlm):
 
 
 def build_models(specs, gemini_model, gemini_keys, openai_key):
-    """One model per agent from settings like "openai:gpt-6.1-terra". Agents sharing a spec share the object."""
     made = {}
     models = {}
     for agent, spec in specs.items():

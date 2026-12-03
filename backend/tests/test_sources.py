@@ -304,11 +304,11 @@ def test_a_paper_read_while_a_source_failed_is_read_again_later(monkeypatch):
     first = papers("10.1/down")
     assert first["source_errors"] and not first["full_text_found"]
     papers("10.1/down")
-    assert DownPMC.calls == 1  # kept for a while
+    assert DownPMC.calls == 1
     clock = [sources.time.monotonic() + sources.RETRY_AFTER_SECONDS + 1]
     monkeypatch.setattr(sources.time, "monotonic", lambda: clock[0])
     papers("10.1/down")
-    assert DownPMC.calls == 2  # read again after the wait
+    assert DownPMC.calls == 2
 
     fine = LivePapers(FakeOpenAlex(), europe_pmc=NoPMC(), download=lambda url: None, pdf_text=lambda data: "")
     assert fine("10.1/fine")["source_errors"] is False

@@ -1,8 +1,3 @@
-"""Every call to an outside website or API starts here, so they all carry the same name and limits.
-
-The services (OpenAlex, Europe PMC, Gmail, OpenAI, Turnstile, downloads) keep their own classes and
-rules. Only how a connection is opened lives here.
-"""
 import httpx
 
 from research_helper import config
@@ -17,17 +12,14 @@ def _options(timeout, headers, options):
 
 
 def client(timeout=TIMEOUT, headers=None, **options):
-    """A connection for code that waits for the answer (sources, Gmail, downloads)."""
     return httpx.Client(**_options(timeout, headers, options))
 
 
 def async_client(timeout=TIMEOUT, headers=None, **options):
-    """A connection for async code (the model calls, Turnstile)."""
     return httpx.AsyncClient(**_options(timeout, headers, options))
 
 
 async def turnstile_ok(token, ip):
-    """Ask Cloudflare whether the sign-up or login form was filled in by a person."""
     if not config.TURNSTILE_SECRET:
         return False
     try:

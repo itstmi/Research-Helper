@@ -1,7 +1,6 @@
 import { CREDIT, SITE } from "./config.js";
 import { el } from "./api.js";
 
-// Sponsor names are set in text, not copied logo images.
 function wordmark(name) {
   if (name === "LOGIN") {
     return el("span", { class: "wordmark-login", role: "img", "aria-label": "LOGIN Smart Technology" },

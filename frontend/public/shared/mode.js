@@ -1,4 +1,3 @@
-// Live is the default. The sandbox is chosen from the menu and remembered on this device.
 const KEY = "rh_mode";
 
 export function getMode() {

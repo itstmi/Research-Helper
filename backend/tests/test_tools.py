@@ -45,7 +45,6 @@ def test_first_email_waits_for_approval_then_sends(tools):
     result = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)
     assert result["status"] == "awaiting_approval"
 
-    # Waiting for a reply makes no sense before the email is out, and the case must not sleep forever.
     held = t["set_next_step"](case, "request", "waiting_reply", 336, "Asked the author", "test")
     assert held["state"] == "working" and held["wake_at"] is None and "note" in held
 
@@ -310,7 +309,7 @@ def test_a_bounced_address_is_closed_and_a_coauthor_is_written_to_at_once(tmp_pa
     mail = SandboxMail(db, tmp_path / "files")
     t = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
     assert _sent_request(db, mail, t, case, researcher)["status"] == "sent"
-    bounce = mail.fetch_new()[0]["message_id"]  # the bounce comes straight back
+    bounce = mail.fetch_new()[0]["message_id"]
     labelled = t["label_reply"](case, bounce, "bounce", 0.99, "The address does not exist")
     assert labelled["contact_closed"] == "omar.farooq@example.org"
     assert db.list_contacts(case)[0]["status"] == "bounced"
@@ -434,7 +433,6 @@ def test_only_one_coauthor_unless_the_first_bounced(tools):
                             verified=True)
     blocked = t["send_email"](case, "third.author@example.org", "coauthor", "Data request", GOOD_BODY)
     assert any("Only one co-author" in p for p in blocked["problems"])
-    # The first co-author's address bounced, so another one may be asked.
     db.set_contact_status(db.list_contacts(case)[1]["id"], "bounced")
     assert second and t["send_email"](case, "third.author@example.org", "coauthor", "Data request", GOOD_BODY)["status"] == "sent"
 
@@ -453,7 +451,6 @@ def test_approving_later_checks_every_rule_again(tools):
     db, mail, t, case, researcher = tools
     t["record_contact"](case, "ayesha.rahman@example.org", "corresponding", "Ayesha Rahman", "paper")
     waiting = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)["message_id"]
-    # Before the researcher approves, the author is known to have said no (for example from an earlier thread).
     db.set_contact_status(db.list_contacts(case)[0]["id"], "refused")
     outcome = approve_review(db, mail, researcher, db.get_case(case)["review_id"])
     assert outcome["sent"] == [] and outcome["blocked"] == [waiting]
@@ -466,7 +463,6 @@ def test_a_bounce_from_a_named_sender_closes_that_address(tools):
     _sent_request(db, mail, t, case, researcher, "ayesha.rahman@example.org", "Ayesha Rahman")
     t["record_contact"](case, "imran.qureshi@example.org", "coauthor", "Imran Qureshi", "paper")
     t["send_email"](case, "imran.qureshi@example.org", "coauthor", "Data request", GOOD_BODY)
-    # Live Gmail writes the display name first. The no comes from Ayesha, not from the last address written to.
     no = db.add_message(case, "in", "From: Ayesha Rahman <Ayesha.Rahman@example.org>\n\nNo thank you.", status="received")
     t["label_reply"](case, no, "refused", 0.95, "Said no")
     statuses = {c["email"]: c["status"] for c in db.list_contacts(case)}
@@ -550,13 +546,11 @@ def test_a_file_must_be_what_its_name_says(tmp_path):
     from research_helper.files import content_problem, describe_table, store_file
     db = Database(tmp_path / "f.db")
     case = db.add_case(db.add_review(db.add_researcher("f@uni.edu.pk", "F"), "R"), "10.1/f")
-    # A program renamed to look like data is refused, and so is a file whose content does not match its name.
     for name, content in (("data.csv", b"MZ\x90\x00 program"), ("data.xlsx", b"just text"), ("data.pdf", b"PK\x03\x04"),
                           ("data.txt", b"a,b\x00\x00binary"), ("run.zip", b"\x7fELF program")):
         with pytest.raises(ValueError):
             store_file(db, tmp_path / "files", case, name, content)
     assert content_problem(".pdf", b"%PDF-1.7 ...") is None and content_problem(".csv", b"a,b\n1,2\n") is None
-    # A column called MZ is still a table, and Excel's "Unicode text" (UTF-16) is still text.
     assert content_problem(".csv", b"MZ_score,arm\n1,zinc\n") is None
     assert content_problem(".txt", "id\tarm\n1\tzinc\n".encode("utf-16")) is None
     risky = io.BytesIO()
@@ -564,7 +558,6 @@ def test_a_file_must_be_what_its_name_says(tmp_path):
         archive.writestr("data.csv", "a,b\n1,2\n")
         archive.writestr("setup.exe", b"MZ\x90\x00\x03\x00")
     assert "not data" in content_problem(".zip", risky.getvalue())
-    # PDF and SAS files are kept for the researcher to open; a Word table is read like any table.
     assert store_file(db, tmp_path / "files", case, "tables.pdf", b"%PDF-1.7 data")["size"] > 0
     pdf = next(f for f in db.list_files(case) if f["filename"] == "tables.pdf")
     assert "unreadable" in describe_table(pdf["path"])
@@ -591,14 +584,10 @@ def test_real_data_files_pass_and_hidden_programs_do_not():
                 archive.writestr(name.replace("_dot_", "."), data)
         return buffer.getvalue()
 
-    # Kept: password protected Office files, an .xls that is text or a renamed .xlsx, a PDF with bytes before
-    # %PDF, a compressed SAS transport file.
     for extension, content in ((".xlsx", b"\xd0\xcf\x11\xe0 encrypted"), (".docx", b"\xd0\xcf\x11\xe0 encrypted"),
                                (".xls", b"id\tarm\n1\tzinc\n"), (".xls", zipped(a_dot_xml=b"<x/>")),
                                (".pdf", b"\r\n%PDF-1.4 data"), (".xpt", b"**COMPRESSED** data")):
         assert content_problem(extension, content) is None, extension
-    # Refused: a damaged zip (never an unhandled error), a zip in a zip holding a program, other archives inside,
-    # scripts and names ending in a dot, and an Office file that is really a zip of programs.
     damaged = bytearray(zipped(data_dot_csv=b"a,b\n" * 200))
     damaged[40:60] = b"\x00" * 20
     assert "cannot be opened" in content_problem(".zip", bytes(damaged))
@@ -615,11 +604,9 @@ def test_an_email_stopped_at_approval_does_not_count_as_sent(tools):
     t["record_contact"](case, "ayesha.rahman@example.org", "corresponding", "Ayesha Rahman", "paper")
     t["record_contact"](case, "imran.qureshi@example.org", "coauthor", "Imran Qureshi", "paper")
     waiting = t["send_email"](case, "ayesha.rahman@example.org", "request", "Data request", GOOD_BODY)["message_id"]
-    # The researcher changes their institution before approving, so the waiting email no longer passes.
     db.update_researcher(researcher, "Ayesha", "0000-0001-2345-6789", "King Edward Medical University", None)
     outcome = approve_review(db, mail, researcher, db.get_case(case)["review_id"])
     assert outcome["blocked"] == [waiting]
-    # Nothing left, so the request can be written again, and the co-author is not next yet.
     early = t["send_email"](case, "imran.qureshi@example.org", "coauthor", "Data request",
                             GOOD_BODY.replace("Dr Rahman", "Dr Qureshi").replace("Aga Khan", "King Edward Medical"))
     assert "error" in early
@@ -647,7 +634,6 @@ def test_a_paper_whose_full_text_could_not_be_read_is_not_counted_as_offering_no
     ctx = Context(db, SandboxMail(db, tmp_path / "f"), tmp_path / "f", sources=lambda doi: paper, sandbox=False)
     t = {f.__name__: f for group in build_tools(ctx).values() for f in group}
     assert "full text could not be read" in t["read_paper"](case)["note"]
-    # A source was failing: the first "none" waits an hour instead of closing the paper.
     assert "error" in t["set_data_route"](case, "none", "nothing found", [])
     assert db.get_case(case)["state"] != "closed"
     assert t["set_data_route"](case, "none", "The full text could not be read", [])["ok"]
