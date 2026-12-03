@@ -258,7 +258,7 @@ PAPERS = [
            [("driver_id", "id:D"), ("vehicle", "group"), ("hours_per_day", "int:4-14"), ("daily_earnings_pkr", "int:1500-9000")]),
     _paper(50, "transport", "Electric rickshaws and running costs in Multan", "Sandbox Urban Mobility", 2024,
            "Data can be obtained from the authors on request.", [_author("Nasir Bhatti", "delayed")], "rickshaws", 150, 2,
-           "150 rickshaw owners recorded their costs for three months.",
+           "150 rickshaw owners, electric and petrol, reported their average monthly running cost.",
            [("rickshaw_id", "id:K"), ("engine", "group"), ("km_per_day", "int:40-160"), ("monthly_cost_pkr", "int:8000-45000")]),
     _paper(51, "transport", "Congestion pricing trial on Islamabad's Blue Area roads", "Sandbox Urban Mobility", 2025,
            "The data that support the findings of this study are available from the corresponding author upon reasonable request.",
