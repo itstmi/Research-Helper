@@ -939,7 +939,7 @@ async function emailsPage() {
     head("Emails waiting for you", "Read each email the agents wrote. Send them one at a time, or approve all at once and later emails of this review follow the same rules without asking again."),
     canSend ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send these. Until then they stay here as drafts. ",
       el("a", { href: "#/account" }, "Go to Account")),
-    emails.length > 1 ? el("div", { class: "row actions" }, approveAll(topResult), topResult) : null,
+    emails.length > 1 ? el("div", { class: "row actions approve-top" }, approveAll(topResult), topResult) : null,
     emails.map((m) => el("article", { class: "draft" },
       el("div", { class: "paper-letter" },
         el("dl", {}, el("dt", {}, "To"), el("dd", {}, m.to), el("dt", {}, "Subject"), el("dd", {}, m.subject), el("dt", {}, "Paper"), el("dd", {}, m.title || "")),
