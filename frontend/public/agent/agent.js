@@ -18,6 +18,10 @@ const log = document.getElementById("log");
 const statusLine = document.getElementById("status");
 const lamps = Object.fromEntries(AGENTS.map((a) => [a.id, { node: null, count: 0, timer: null }]));
 const cards = new Map();
+const order = [];
+const PAGE = 20;
+let page = 0;
+let pager = null;
 let reviewId = null;
 let lastStep = 0;
 let filter = "all";
@@ -40,6 +44,7 @@ function buildFilters() {
     type: "button", "aria-pressed": String(id === filter),
     onclick: () => {
       filter = id;
+      page = 0;
       for (const b of nav.children) b.setAttribute("aria-pressed", String(b.textContent === name));
       applyFilter();
     },
@@ -59,8 +64,28 @@ function applyFilter() {
       row.hidden = !mine;
       any ||= mine;
     }
-    card.node.hidden = !any;
+    card.match = any;
   }
+  render();
+}
+
+function render() {
+  const visible = order.filter((c) => c.match !== false);
+  const pages = Math.max(1, Math.ceil(visible.length / PAGE));
+  page = Math.min(page, pages - 1);
+  const shown = visible.slice(page * PAGE, (page + 1) * PAGE).map((c) => c.node);
+  const now = [...log.children];
+  if (shown.length !== now.length || shown.some((n, i) => n !== now[i])) log.replaceChildren(...shown);
+  const go = (to) => () => {
+    page = to;
+    render();
+    document.getElementById("filters").scrollIntoView({ block: "start" });
+  };
+  pager.hidden = pages < 2;
+  pager.replaceChildren(
+    el("button", { class: "quiet small", type: "button", "aria-label": "Newer", title: "Newer", disabled: page === 0, onclick: go(page - 1) }, "‹"),
+    el("span", { class: "faint" }, `Page ${page + 1} of ${pages}`),
+    el("button", { class: "quiet small", type: "button", "aria-label": "Older", title: "Older", disabled: page === pages - 1, onclick: go(page + 1) }, "›"));
 }
 
 function light(agent, fresh) {
@@ -150,7 +175,7 @@ async function poll() {
       let card = cards.get(run.id);
       if (!card) {
         card = runCard(run);
-        log.prepend(card.node);
+        order.unshift(card);
       }
       for (const step of run.steps) {
         card.steps.append(stepRow(step));
@@ -160,8 +185,7 @@ async function poll() {
       updateTime(card, run);
     }
     if (!cards.size) log.replaceChildren(el("p", { class: "empty" }, "No agent has run yet for this review. Runs appear here as soon as the agents start."));
-    else log.querySelector(".empty")?.remove();
-    applyFilter();
+    else applyFilter();
     statusLine.textContent = data.busy ? "Agents are working…" : "Idle, waiting for a reply or a date";
     statusLine.className = `status${data.busy ? " busy" : ""}`;
     timer = setTimeout(poll, data.busy ? 2500 : 8000);
@@ -179,6 +203,8 @@ async function start() {
   if (!document.querySelector(".lamp")) {
     buildLamps();
     buildFilters();
+    pager = el("nav", { class: "pager", "aria-label": "Run pages", hidden: true });
+    log.after(pager);
     document.getElementById("guide").replaceChildren(guideCard("agents"));
   }
   try {
