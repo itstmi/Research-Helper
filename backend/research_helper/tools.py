@@ -444,6 +444,9 @@ def _build_tools(ctx):
             return {"error": "role must be corresponding, coauthor or editor"}
         if not email_in_source(email, source_text):
             log(case_id, "contact_finder", "contact_rejected", {"email": email, "reason": "not found in source"})
+            if source == "reply":
+                return {"error": "No reply labelled ask_other_author from an author we wrote to has this address. "
+                                 "Do not try again; report back so the orchestrator decides the next step."}
             return {"error": "This address does not appear in the source. Use only addresses written there."}
         existing = [c for c in db.list_contacts(case_id) if c["email"] == email.lower()]
         if existing:
@@ -454,8 +457,8 @@ def _build_tools(ctx):
         return {"ok": True, "contact_id": contact_id}
 
     def _referrals(case_id):
-        """Replies labelled ask_other_author that came from the address of an author we saved and did not close."""
-        contacts = {c["email"]: c for c in db.list_contacts(case_id) if c["status"] == "active"}
+        """Replies labelled ask_other_author from a saved author whose address did not bounce or refuse."""
+        contacts = {c["email"]: c for c in db.list_contacts(case_id) if c["status"] in ("active", "declined")}
         found = []
         for m in db.list_messages(case_id):
             if m["direction"] != "in" or m["label"] != "ask_other_author":

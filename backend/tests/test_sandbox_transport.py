@@ -88,6 +88,41 @@ def test_every_address_is_unique_and_reserved():
     assert len(emails) == len(set(emails)) and all(e.endswith("@example.org") for e in emails)
 
 
+def _referral_setup(tmp_path):
+    from research_helper.tools import Context, build_tools
+    db = Database(tmp_path / "t.db")
+    researcher = db.add_researcher("ayesha@uni.edu.pk", "Ayesha", orcid="0000-0001-2345-6789",
+                                   institution="Aga Khan University")
+    review = db.add_review(researcher, "Transit and commuting", prospero_id="CRD42026000001")
+    case = db.add_case(review, paper(46)["doi"])
+    mail = SandboxMail(db, tmp_path / "files")
+    t = {f.__name__: f for group in build_tools(Context(db, mail, tmp_path / "files")).values() for f in group}
+    db.set_setting(f"review_{review}_approved", "yes")
+    t["record_contact"](case, "arif.khattak@example.org", "corresponding", "Arif Khattak", "paper")
+    body = ("Dear Dr Khattak, I am preparing the systematic review 'Transit and commuting' (PROSPERO CRD42026000001) "
+            "at Aga Khan University, ORCID 0000-0001-2345-6789. Could you share the anonymised data? If you prefer "
+            "not to be contacted, reply 'no' and we will not contact you again. Ayesha")
+    t["send_email"](case, "arif.khattak@example.org", "request", "Data request", body)
+    db.skip_time(37)
+    (pointer,) = mail.fetch_new()
+    return db, t, case, pointer["message_id"]
+
+
+def test_an_author_first_read_as_cannot_share_can_still_point_to_someone(tmp_path):
+    db, t, case, pointer = _referral_setup(tmp_path)
+    t["label_reply"](case, pointer, "cannot_share", 0.8, "No longer keeps the files")
+    t["label_reply"](case, pointer, "ask_other_author", 0.95, "Points to the data manager")
+    assert t["record_contact"](case, "sana.iqbal@example.org", "coauthor", "Sana Iqbal", "reply")["ok"]
+
+
+def test_a_refused_author_cannot_point_to_someone(tmp_path):
+    db, t, case, pointer = _referral_setup(tmp_path)
+    t["label_reply"](case, pointer, "refused", 0.9, "Said no")
+    t["label_reply"](case, pointer, "ask_other_author", 0.9, "Points elsewhere")
+    result = t["record_contact"](case, "sana.iqbal@example.org", "coauthor", "Sana Iqbal", "reply")
+    assert "Do not try again" in result["error"]
+
+
 def test_referral_flow_end_to_end(tmp_path):
     from research_helper.tools import Context, approve_review, build_tools
     db = Database(tmp_path / "t.db")

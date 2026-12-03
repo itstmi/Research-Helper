@@ -149,8 +149,10 @@ Kinds: request, reminder, coauthor, editor, reply.
 Reading: for each incoming message without a label, call label_reply with the best label, your confidence and a
 one-line summary in plain words. A delivery failure is bounce. "No" or "please do not contact me" is refused.
 A file with only part of the data is partial_data; if the author gives a reason, put it in the summary.
-An author who says they cannot share (the data is lost, no time, consent, ethics or a legal limit) but did not ask
-to stop all contact is cannot_share; put the reason in the summary. A question from the author, or a promise to
+An author who names someone else who has the data (a colleague, a data manager, an assistant) is ask_other_author,
+even when they say they cannot share it themselves. An author who says they cannot share (the data is lost, no time,
+consent, ethics or a legal limit) and names nobody else, but did not ask to stop all contact, is cannot_share; put the
+reason in the summary. A question from the author, or a promise to
 send the data later (with the date if they give one), is other, said plainly in the summary. A notice that the
 email is only delayed and the server is still trying is other, not bounce.
 In read_case, incoming email text has a mark in place of every space (incoming_text says which). Read through it.
