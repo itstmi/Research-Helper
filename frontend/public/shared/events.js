@@ -21,6 +21,7 @@ export const LABELS = {
   ask_other_author: "points to another author",
   editor_reply: "editor replied",
   other: "other reply",
+  cannot_share: "cannot share the data",
 };
 
 const ROLES = { corresponding: "corresponding author", coauthor: "co-author", editor: "journal editor" };
@@ -96,7 +97,8 @@ export function describe(event, titles = {}) {
     case "data_checked":
       // Older checks had only complete true or false.
       return { ...base, icon: "🧪", text: VERDICTS[d.verdict] || (d.complete ? VERDICTS.complete : VERDICTS.partial),
-               why: [d.summary, d.missing ? `Missing: ${d.missing}` : null, d.gaps].filter(Boolean).map(sentence).join(" ") };
+               why: [d.summary, d.missing ? `Missing: ${d.missing}` : null, d.gaps,
+                     d.paper_says ? `The paper says: "${d.paper_says}"` : null].filter(Boolean).map(sentence).join(" ") };
     case "decision": {
       // Agents sometimes name a decision like a code word (reminder_sent); show it as words.
       const text = /^[a-z]+(_[a-z]+)+$/.test(d.decision || "")

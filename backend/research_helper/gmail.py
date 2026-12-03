@@ -200,7 +200,8 @@ def read_message(message):
         body = part.get("body", {})
         if part.get("filename") and body.get("attachmentId"):
             attachments.append({"name": part["filename"], "id": body["attachmentId"]})
-        elif mime == "text/plain" and body.get("data"):
+        elif mime in ("text/plain", "message/delivery-status") and body.get("data"):
+            # A delivery report (RFC 3464) names the address that failed and whether it failed for good.
             texts.append(base64.urlsafe_b64decode(body["data"]).decode("utf-8", "replace"))
         elif mime == "text/html" and body.get("data"):
             htmls.append(base64.urlsafe_b64decode(body["data"]).decode("utf-8", "replace"))

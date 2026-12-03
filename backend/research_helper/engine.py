@@ -129,7 +129,14 @@ class Engine:
         """Mail that has arrived. A reply always gets read, whatever the case was waiting for."""
         arrived = {}
         for item in self.mail.fetch_new():
-            was_closed = self.db.get_case(item["case_id"])["state"] == "closed"
+            case = self.db.get_case(item["case_id"])
+            was_closed = case["state"] == "closed"
+            now = self.db.now().isoformat(timespec="seconds")
+            saved = case_key(item["case_id"], "wake_before_reply")
+            if case["next_wake_at"] and case["next_wake_at"] > now and not self.db.get_setting(saved):
+                # The reply moves the next look to now; keep the time it replaces (often the reminder), so the agents
+                # can keep it after an out of office note without counting days themselves.
+                self.db.set_setting(saved, case["next_wake_at"])
             self.db.update_case(item["case_id"], state="working", next_wake_at=self.db.now().isoformat(timespec="seconds"))
             self.db.log_event("mailbox", "reply_received", {"message_id": item["message_id"]}, case_id=item["case_id"])
             if arrived.get(item["case_id"]) != "a reply arrived on a paper that was already closed":

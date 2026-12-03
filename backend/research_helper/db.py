@@ -197,7 +197,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_case ON messages (case_id);
 # Settings stored per row id. Every key is made here, so a typo fails loudly instead of reading an empty
 # setting, and a reused id and a deleted account clear the same keys.
 REVIEW_SETTINGS = {"approved": "review_{}_approved", "search_seen": "search_seen_{}", "search_count": "search_count_{}"}
-CASE_SETTINGS = {name: f"case_{{}}_{name}" for name in ("allowed", "policy", "stalls", "ask_more", "route_wait")}
+CASE_SETTINGS = {name: f"case_{{}}_{name}" for name in ("allowed", "policy", "stalls", "ask_more", "route_wait", "wake_before_reply")}
 MESSAGE_SETTINGS = {"pending_to": "pending_to_{}"}
 REVIEW_KEYS = tuple(REVIEW_SETTINGS.values())
 CASE_KEYS = tuple(CASE_SETTINGS.values())

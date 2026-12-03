@@ -791,6 +791,7 @@ async function paperPage(id) {
                 el("strong", {}, p.name || p.email), el("span", { class: "pill" }, ROLE_WORDS[p.role] || p.role),
                 p.status === "bounced" ? el("span", { class: "pill warn" }, "address no longer works") : null,
                 p.status === "refused" ? el("span", { class: "pill warn" }, "said no") : null,
+                p.status === "declined" ? el("span", { class: "pill warn" }, "cannot share the data") : null,
                 el("span", { class: "email" }, p.email),
                 el("span", { class: "evidence" }, `Found in the source: "${p.source_excerpt}"`),
                 p.status !== "active" ? el("span", { class: "faint" }, "Never written to again") : null)))

@@ -90,10 +90,11 @@ def prisma_report(db, review_id, researcher_id):
                                "unclear": "data received, the review team must check it"}.get(verdict, "data received")
                     totals["data_received"] += 1
                     totals["data_matched"] += verdict == "complete"
-                elif "refused" in labels:
+                elif "refused" in labels or ("cannot_share" in labels and case["state"] == "closed"):
                     outcome = "refused"
                     totals["refused"] += 1
-                    note = next((r.get("summary", "") for r in reversed(replies) if r.get("label") == "refused"), "")
+                    note = next((r.get("summary", "") for r in reversed(replies)
+                                 if r.get("label") in ("refused", "cannot_share")), "")
                 elif case["state"] == "waiting_researcher":
                     outcome = "waiting for the review team (an agreement, a protocol or a decision is needed)"
                     totals["needs_researcher"] += 1
