@@ -342,7 +342,8 @@ async function newReviewPage() {
       el("textarea", { name: "topic", rows: 3, maxlength: 300, placeholder: "Vitamin D supplementation and sputum conversion in adults with pulmonary TB" })),
     el("label", {}, "How many papers the agents should find (1 to 100)",
       el("input", { name: "paper_target", type: "number", min: 1, max: 100, value: 25 })),
-    sandbox() ? el("p", { class: "muted small" }, "The sandbox is a test lab with made-up papers in nine fields: health, AI, agriculture, economics, education, environment, engineering, social science and transport. The paper finder searches only those here. A live review searches real papers in every field for any topic") : null);
+    sandbox() ? el("details", { class: "fold" }, el("summary", {}, "What is in the sandbox"),
+      el("p", { class: "muted small" }, "Made-up papers in nine fields: health, AI, agriculture, economics, education, environment, engineering, social science and transport. The paper finder searches only those here. A live review searches real papers in every field for any topic")) : null);
   const listFields = el("div", { class: "stack" },
     sandbox() ? el("p", { class: "muted small" }, "The sandbox uses its own made-up papers, so there is nothing to paste.")
       : el("label", {}, "DOIs of your papers, one per line (up to 100). A plain DOI or a doi.org link both work",
@@ -570,13 +571,20 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
     card(count("waiting_researcher"), count("waiting_researcher") === 1 ? "paper needs you" : "papers need you", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
   slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh, titles) : "");
   slots.recentItems = [...groups.values()];
+  slots.titles = titles;
   fillRecent(slots, review);
-  const lastRuns = (runs?.runs || []).slice(-4).reverse();
+  const seen = new Set();
+  const lastRuns = (runs?.runs || []).slice().reverse().filter((r) => {
+    const key = r.case_id || "review";
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 4);
   slots.feed.replaceChildren(
     el("p", { class: `agents-now${feed.busy ? " busy" : ""}`, role: "status" }, feed.busy ? "Working now" : "Resting until the next reply or date"),
     lastRuns.length
       ? el("ul", { class: "runs-mini" }, lastRuns.map((r) => el("li", {},
-          el("strong", {}, AGENT_NAMES[r.agent] || r.agent), " ",
+          el("strong", {}, `${AGENT_ICONS[r.agent] || ""} ${AGENT_NAMES[r.agent] || r.agent}`.trim()), " ",
           r.case_id ? el("a", { href: `#/papers/${r.case_id}` }, shortTitle(r.paper_title || r.paper_doi)) : "searched for papers",
           el("span", { class: "faint" }, r.seconds == null ? "still working" : `${Math.round(r.seconds)} s, ${when(r.started_at, true)}`),
           el("span", { class: "why" }, `Why: ${r.reason}`))))
@@ -594,9 +602,12 @@ function fillRecent(slots, review) {
   const go = (to) => () => { slots.recentPage = to; fillRecent(slots, review); };
   slots.recent.replaceChildren(shown.length
     ? el("ol", { class: "timeline" }, shown.map(({ e, times }) => {
-        const d = describe(e);
+        const d = describe(e, slots.titles);
+        const title = e.case_id && slots.titles?.[e.case_id];
+        const named = title && d.text.includes(title.slice(0, 40));
         return el("li", {}, el("time", { datetime: e.created_at }, times > 1 ? `${times} times, last ${when(e.created_at, true)}` : when(e.created_at, true)),
-          el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
+          el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text),
+          title && !named ? el("span", { class: "paper-name" }, shortTitle(title)) : null);
       }))
     : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"),
     pages > 1
@@ -607,7 +618,9 @@ function fillRecent(slots, review) {
       : "");
 }
 
-const AGENT_NAMES = { orchestrator: "Orchestrator", paper_finder: "Paper finder" };
+const AGENT_NAMES = { orchestrator: "Orchestrator", paper_finder: "Paper finder", contact_finder: "Contact finder",
+  correspondence: "Correspondence", data_checker: "Data checker" };
+const AGENT_ICONS = { orchestrator: "🧭", paper_finder: "📚", contact_finder: "🔎", correspondence: "✉️", data_checker: "🧪" };
 const shortTitle = (t) => (t && t.length > 60 ? `${t.slice(0, 59).trimEnd()}…` : t || "a paper");
 
 function stepTracker(step, small = false) {
@@ -651,15 +664,33 @@ function paperRow(c, links) {
       g === "request" && c.next_wake_at && !c.awaiting_approval ? el("span", { class: "faint" }, `next check ${when(c.next_wake_at, true)}`) : null)));
 }
 
-function searchProgress(review, cases) {
+function searchProgress(review, cases, events = []) {
   if (!review) return null;
+  const searching = review.search_state === "searching";
   const reading = cases.filter((c) => group(c) === "reading").length;
-  const lines = [];
-  if (review.search_state === "searching") {
-    lines.push(`The paper finder is searching for papers on "${review.topic}". ${cases.length} of up to ${review.paper_target} added so far`);
+  if (!searching && !reading) return null;
+  const query = [...events].reverse().find((e) => e.action === "searched")?.detail?.query;
+  const sorted = cases.length - reading;
+  const writing = cases.filter((c) => c.data_route === "request" && c.state === "working" && !c.awaiting_approval).length;
+  const approve = cases.filter((c) => c.awaiting_approval).length;
+  const sent = cases.filter((c) => ["waiting_reply", "waiting_researcher", "data_received"].includes(c.state)).length;
+  const steps = [];
+  if (review.input_kind === "topic") {
+    steps.push([searching ? "now" : "done", `Search for papers on "${review.topic}"`,
+      searching ? `${cases.length} of up to ${review.paper_target} added${query ? `. Now searching "${query}"` : ""}` : `${cases.length} papers added`]);
   }
-  if (reading) lines.push(`The agents are reading ${reading} ${reading === 1 ? "paper" : "papers"} and sorting them by how you can get the data`);
-  return lines.length ? el("div", { class: "notice progress", role: "status" }, lines.map((t) => el("p", {}, t))) : null;
+  steps.push([reading ? (cases.length ? "now" : "todo") : searching ? "todo" : "done", "Read each paper and sort it by how you get its data",
+    cases.length ? `${sorted} of ${cases.length} sorted` : "Starts when the first paper is added"]);
+  steps.push([writing ? "now" : approve || sent ? "done" : "todo", "Write the emails for data on request",
+    writing ? `Writing ${writing} ${writing === 1 ? "email" : "emails"}`
+      : approve ? `${approve} ${approve === 1 ? "email waits" : "emails wait"} for your approval`
+      : sent ? `${sent} ${sent === 1 ? "request" : "requests"} sent` : "Starts when a paper offers data on request"]);
+  const marks = { done: "✓", now: "", todo: "" };
+  return el("div", { class: "notice progress", role: "status" },
+    el("ol", { class: "work-steps" }, steps.map(([st, label, note]) => el("li", { class: st },
+      el("span", { class: "mark", "aria-hidden": "true" }, marks[st]),
+      el("span", {}, el("strong", {}, label), el("span", { class: "faint" }, note),
+        el("span", { class: "sr-only" }, st === "done" ? " (done)" : st === "now" ? " (in progress)" : " (not started)"))))));
 }
 
 function approvalNotice(cases) {
@@ -692,7 +723,7 @@ async function papersPage(query) {
 
   const fill = ([all, feed]) => {
     const wakes = all.filter((c) => group(c) === "request" && !c.awaiting_approval).map((c) => c.next_wake_at).filter(Boolean).sort();
-    slots.progress.replaceChildren(approvalNotice(all) || "", searchProgress(state.reviews.find((r) => r.id === state.reviewId), all) || "");
+    slots.progress.replaceChildren(approvalNotice(all) || "", searchProgress(state.reviews.find((r) => r.id === state.reviewId), all, feed.events) || "");
     slots.agents.replaceChildren(feed.events.length
       ? el("div", { class: "feed" }, feed.events.slice(-5).reverse().map((e) => feedLine(e, titlesOf(all))))
       : el("p", { class: "side-note" }, "Nothing has happened yet."));

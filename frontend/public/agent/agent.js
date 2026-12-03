@@ -30,7 +30,7 @@ let timer = null;
 function buildLamps() {
   document.getElementById("lamps").replaceChildren(...AGENTS.map((a) => {
     const count = el("span", { class: "count", title: "Steps taken" }, "0");
-    const node = el("div", { class: a.wide ? "lamp wide" : "lamp" }, count, el("span", { class: "icon", "aria-hidden": "true" }, a.icon), el("h3", {}, a.name), el("p", {}, a.job));
+    const node = el("div", { class: "lamp", title: a.job }, el("span", { class: "icon", "aria-hidden": "true" }, a.icon), el("h3", {}, a.name), count, el("p", { class: "sr-only" }, a.job));
     lamps[a.id].node = node;
     lamps[a.id].countNode = count;
     return node;
