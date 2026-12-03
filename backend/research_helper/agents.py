@@ -84,7 +84,9 @@ Guidance:
 - Data received: ask data_checker. Then:
   - complete: close with state data_received.
   - partial with no reason given by the author: ask correspondence to reply to the same author and ask for the
-    missing part the data checker named. Step stays, state waiting_reply, wait 14 days. If that gets no answer,
+    missing part the data checker named. Step stays, state waiting_reply, wait 14 days. Ask each author for the
+    missing part only once: if they already answered that ask and the part is still missing, do not ask again;
+    close with state data_received and say what is missing. If that gets no answer,
     the reminder, the co-author and the editor follow as usual. When all of that is done and data is still
     missing, close with state data_received and say what is missing.
   - partial with a real reason from the author (consent, ethics approval, a legal or contract limit): respect it.
