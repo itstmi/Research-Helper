@@ -80,7 +80,11 @@ def test_live_review_checks_dois_and_never_sends(client):
                                              "dois": ["https://doi.org/10.1000/ABC", "10.1000/abc"]})
     review_id = good.json()["id"]
     assert len(client.get(f"/api/reviews/{review_id}/cases").json()) == 1
-    assert client.post(f"/api/reviews/{review_id}/approve").status_code == 400
+    assert client.post(f"/api/reviews/{review_id}/approve", json={}).status_code == 400
+    assert client.post(f"/api/reviews/{review_id}/approve").status_code == 422
+    form = client.post(f"/api/reviews/{review_id}/approve", content="message_ids=1",
+                       headers={"Content-Type": "application/x-www-form-urlencoded"})
+    assert form.status_code == 422
     assert client.post(f"/api/reviews/{review_id}/advance", json={"hours": 24}).status_code == 400
 
 
@@ -352,3 +356,21 @@ def test_expired_logins_are_cleared_at_the_next_login(api):
     with db.connect() as conn:
         kept = {r["token_hash"] for r in conn.execute("SELECT token_hash FROM sessions WHERE researcher_id = ?", (researcher,))}
     assert kept == {"fresh-hash"}
+
+
+def test_logins_are_logged_without_the_full_email(api, caplog):
+    from fastapi.testclient import TestClient
+    first = TestClient(api.app, base_url="https://testserver")
+    signup(first, "logged.login@uni.edu.pk")
+    api.security_log.addHandler(caplog.handler)
+    try:
+        again = TestClient(api.app, base_url="https://testserver")
+        login = {"email": "logged.login@uni.edu.pk", "turnstile_token": "ok"}
+        again.post("/api/login", json=login | {"password": "not the right password"})
+        again.post("/api/login", json=login | {"password": "a long enough password"})
+    finally:
+        api.security_log.removeHandler(caplog.handler)
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(line.startswith("login failed email=l***@uni.edu.pk") for line in lines)
+    assert any(line.startswith("login ok researcher=") for line in lines)
+    assert not any("logged.login" in line or "password" in line for line in lines)

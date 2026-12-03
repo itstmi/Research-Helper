@@ -35,6 +35,15 @@ from research_helper.tools import (DAILY_EMAIL_LIMIT, Context, approve_review, b
 from research_helper.web import turnstile_ok
 
 log = logging.getLogger(__name__)
+security_log = logging.getLogger("research_helper.security")
+if not security_log.handlers:
+    _handler = logging.StreamHandler()
+    _formatter = logging.Formatter("%(asctime)sZ %(levelname)s %(message)s", "%Y-%m-%dT%H:%M:%S")
+    _formatter.converter = time.gmtime
+    _handler.setFormatter(_formatter)
+    security_log.addHandler(_handler)
+    security_log.setLevel(logging.INFO)
+    security_log.propagate = False
 
 SESSION_COOKIE = "rh_session"
 SESSION_HOURS = 12
@@ -177,6 +186,11 @@ def _token_hash(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def masked(email):
+    name, _, domain = email.lower().partition("@")
+    return f"{name[:1]}***@{domain}"
+
+
 def client_ip(request):
     return request.headers.get("cf-connecting-ip") or (request.client.host if request.client else "")
 
@@ -310,6 +324,7 @@ async def login(data: Login, request: Request, response: Response):
         failed_logins.pop(old, None)
     attempts = [t for t in failed_logins.get(key, []) if t > cutoff]
     if len(attempts) >= 5:
+        security_log.warning("login blocked email=%s ip=%s", masked(data.email), key[0])
         raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
     researcher = live_db.get_researcher_by_email(data.email)
     try:
@@ -318,8 +333,10 @@ async def login(data: Login, request: Request, response: Response):
         await asyncio.to_thread(hasher.verify, researcher["password_hash"], data.password)
     except VerifyMismatchError:
         failed_logins[key] = attempts + [time.time()]
+        security_log.warning("login failed email=%s ip=%s attempt=%d", masked(data.email), key[0], len(attempts) + 1)
         raise HTTPException(401, "Email or password is wrong")
     failed_logins.pop(key, None)
+    security_log.info("login ok researcher=%s ip=%s", researcher["id"], key[0])
     start_session(response, researcher["id"])
     return {"ok": True}
 
@@ -639,14 +656,14 @@ def edit_email(review_id: int, message_id: int, data: EditEmail, space=Depends(w
 
 
 @app.post("/api/reviews/{review_id}/approve")
-async def approve(review_id: int, data: Approve | None = None, space=Depends(workspace),
+async def approve(review_id: int, data: Approve, space=Depends(workspace),
                   researcher=Depends(current_researcher)):
     review = owned_review(space, review_id, researcher)
     if not space.mail.connected_for(researcher["id"]):
         raise HTTPException(400, "Connect your Gmail on the Account page first. Your emails stay saved here.")
     try:
         outcome = await asyncio.to_thread(approve_review, space.db, space.mail, researcher["id"], review["id"],
-                                          data.message_ids if data else None)
+                                          data.message_ids)
     except RuntimeError as error:
         raise HTTPException(502, f"Gmail did not send the email: {error}. It is still saved here.")
     asyncio.create_task(space.tick())
