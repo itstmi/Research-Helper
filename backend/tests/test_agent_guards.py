@@ -276,3 +276,39 @@ def test_an_approved_follow_up_waits_fourteen_days(setup):
     approve_review(db, mail, researcher, db.get_case(case)["review_id"], message_ids=[follow["message_id"]])
     wake = datetime.fromisoformat(db.get_case(case)["next_wake_at"])
     assert abs((wake - db.now()).total_seconds() / 3600 - 336) < 0.1
+
+
+# The orchestrator thinks at medium; the level can be set per agent from the environment
+
+def test_thinking_level_per_agent(monkeypatch):
+    from research_helper import agents, config
+    monkeypatch.setattr(config, "THINKING_SUMMARIES", True)
+    monkeypatch.setattr(config, "THINKING_LEVELS", {"orchestrator": "medium", "correspondence": "", "data_checker": "loud"})
+    monkeypatch.setattr(config, "AGENT_MODELS", {"orchestrator": "", "correspondence": "", "data_checker": "",
+                                                 "contact_finder": "openai:gpt-x"})
+    orchestrator = agents._planner("orchestrator").thinking_config
+    assert str(orchestrator.thinking_level.value) == "MEDIUM" and orchestrator.include_thoughts
+    assert agents._planner("correspondence").thinking_config.thinking_level is None
+    # A value that is not a level is ignored rather than sent to Gemini.
+    assert agents._planner("data_checker").thinking_config.thinking_level is None
+    # An OpenAI agent never gets a Gemini thinking level.
+    monkeypatch.setattr(config, "THINKING_LEVELS", {"contact_finder": "low"})
+    assert agents._planner("contact_finder").thinking_config.thinking_level is None
+    # Summaries off: the level alone still sets a planner; with neither there is none.
+    monkeypatch.setattr(config, "THINKING_SUMMARIES", False)
+    monkeypatch.setattr(config, "THINKING_LEVELS", {"orchestrator": "high"})
+    assert str(agents._planner("orchestrator").thinking_config.thinking_level.value) == "HIGH"
+    assert agents._planner("correspondence") is None
+
+
+def test_the_environment_overrides_the_orchestrator_default(monkeypatch):
+    import importlib
+    from research_helper import config
+    monkeypatch.setenv("THINKING_LEVEL_ORCHESTRATOR", "High ")
+    try:
+        assert importlib.reload(config).THINKING_LEVELS["orchestrator"] == "high"
+        monkeypatch.delenv("THINKING_LEVEL_ORCHESTRATOR")
+        assert importlib.reload(config).THINKING_LEVELS["orchestrator"] == "medium"
+        assert importlib.reload(config).THINKING_LEVELS["correspondence"] == ""
+    finally:
+        importlib.reload(config)

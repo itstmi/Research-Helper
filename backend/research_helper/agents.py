@@ -201,15 +201,25 @@ change, clean or fill in data.
 """
 
 
-def _planner():
-    """Ask the models for a short summary of their thinking, so the agent view can show why each step was taken.
-    OpenAI models get the same through openai_llm. Set THINKING_SUMMARIES=0 to turn it off."""
-    if not config.THINKING_SUMMARIES:
+THINKING_LEVELS = {"minimal", "low", "medium", "high"}
+
+
+def _planner(name=None):
+    """Ask the models for a short summary of their thinking, so the agent view can show why each step was taken,
+    and set how deeply a Gemini agent thinks (config.THINKING_LEVELS). OpenAI models get the summary through
+    openai_llm. Set THINKING_SUMMARIES=0 to turn the summaries off."""
+    level = config.THINKING_LEVELS.get(name, "") if name else ""
+    if level not in THINKING_LEVELS or config.AGENT_MODELS.get(name, "").startswith("openai:"):
+        level = ""
+    if not config.THINKING_SUMMARIES and not level:
         return None
     try:
         from google.adk.planners import BuiltInPlanner
         from google.genai import types
-        return BuiltInPlanner(thinking_config=types.ThinkingConfig(include_thoughts=True))
+        settings = {"include_thoughts": True} if config.THINKING_SUMMARIES else {}
+        if level:
+            settings["thinking_level"] = level.upper()
+        return BuiltInPlanner(thinking_config=types.ThinkingConfig(**settings))
     except Exception:
         return None
 
@@ -235,7 +245,7 @@ def after_tool(tool, args, tool_context, tool_response):
 def _agent(name, models, record_usage, instruction, tools, description):
     return LlmAgent(name=name, model=models[name], instruction=instruction, tools=tools, description=description,
                     after_model_callback=usage_callback(record_usage), after_tool_callback=after_tool,
-                    planner=_planner())
+                    planner=_planner(name))
 
 
 def build_paper_finder(models, tools, record_usage=None):

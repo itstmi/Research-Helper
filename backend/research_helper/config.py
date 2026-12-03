@@ -39,10 +39,16 @@ AGENT_PARALLEL = int(os.environ.get("AGENT_PARALLEL", "4"))
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
 # The models send a short summary of their thinking for the agent view. 0 turns it off for Gemini.
 THINKING_SUMMARIES = os.environ.get("THINKING_SUMMARIES", "1") != "0"
+# How deeply each Gemini agent thinks before it answers: minimal, low, medium or high (Gemini 3 and later).
+# Empty leaves the model's own default, which is high. The orchestrator makes many small rule-bound decisions,
+# so it thinks at medium unless THINKING_LEVEL_ORCHESTRATOR says otherwise.
+THINKING_LEVEL_DEFAULTS = {"orchestrator": "medium"}
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 # Which model each agent uses: "gemini:<model id>" or "openai:<model id>". Empty means GEMINI_MODEL.
 AGENTS = ("paper_finder", "orchestrator", "contact_finder", "correspondence", "data_checker")
 AGENT_MODELS = {name: os.environ.get(f"MODEL_{name.upper()}", "").strip() for name in AGENTS}
+THINKING_LEVELS = {name: os.environ.get(f"THINKING_LEVEL_{name.upper()}", THINKING_LEVEL_DEFAULTS.get(name, ""))
+                   .strip().lower() for name in AGENTS}
 # Sent to Crossref, Unpaywall and NCBI so they can reach us about our requests (Unpaywall needs it).
 CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "")
 # Optional: CORE works without a key at lower limits.
