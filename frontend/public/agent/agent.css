@@ -40,3 +40,8 @@
 .step .result.failed summary { color: var(--warn); }
 .k-tool_call.step:has(.decision) { background: #f2c14e0d; border-radius: 8px; padding: 10px; }
 @media (max-width: 640px) { .step { grid-template-columns: 1fr; gap: 4px; } }
+.json-toggle { background: transparent; color: var(--muted); border-color: var(--line); font-weight: 400; padding: 5px 12px; font-size: 13px; margin-bottom: 10px; }
+.json-toggle[aria-pressed="true"] { color: var(--night); background: var(--lamp); border-color: var(--lamp); }
+.step .raw-json { display: none; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; margin: 0; padding: 10px; border-radius: 8px; background: var(--night-deep); max-height: 320px; overflow: auto; }
+body.json-view .step .raw-json { display: block; }
+body.json-view .step .readable { display: none; }

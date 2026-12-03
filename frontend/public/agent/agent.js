@@ -44,6 +44,11 @@ function buildFilters() {
       applyFilter();
     },
   }, name)));
+  const raw = el("button", {
+    type: "button", class: "json-toggle", "aria-pressed": "false",
+    onclick: () => raw.setAttribute("aria-pressed", String(document.body.classList.toggle("json-view"))),
+  }, "JSON");
+  nav.after(raw);
 }
 
 function applyFilter() {
@@ -110,7 +115,8 @@ function stepRow(step) {
       el("summary", {}, failed ? `Result of ${step.name}: refused` : `Result of ${step.name}`),
       el("pre", {}, text))];
   }
-  return el("li", { class: `step k-${step.kind}`, "data-agent": step.agent }, who, el("div", {}, body));
+  const raw = el("pre", { class: "raw-json" }, JSON.stringify({ agent: step.agent, kind: step.kind, name: step.name, content: value }, null, 2));
+  return el("li", { class: `step k-${step.kind}`, "data-agent": step.agent }, who, el("div", {}, el("div", { class: "readable" }, body), raw));
 }
 
 function runCard(run) {
