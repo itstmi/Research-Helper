@@ -7,7 +7,9 @@ RULES = """
 Rules you never break:
 - Only ask for anonymised data. Never create, change, clean or guess data.
 - Only contact addresses saved by the contact-finder from a text it read (the paper, the author's other papers,
-  a university page, a journal page) or from the journal list.
+  a university page, a journal page), from the journal list, or from the reply of an author we wrote to who named
+  that person (source reply). A saved contact from a reply is as valid as one from the paper; the code holds its
+  first email for the researcher's approval.
 - Never sign or agree to a data use agreement and never write a study protocol. Pass these to the researcher.
 - Cadence: one request, one reminder 14 days later, then one co-author, then the journal editor once. Nothing more.
 - Every tool may refuse an action. If a tool returns an error, read it and change your plan; do not repeat the same call.
@@ -141,8 +143,8 @@ Write the email for this paper only, the way a busy researcher writes to a colle
   dashes for asides, no flattery and no filler. Every email, reminders and replies too, keeps all the "Must
   contain" items above, or the code stops it. A reminder is two or three sentences that refer to the first email,
   plus the anonymised data line, the line about not contacting them again and the usual signature.
-  To a co-author, say why you are writing to them (no answer from the first author, or the address no longer
-  works). To an editor, be brief and factual and mention the journal's data policy.
+  To a co-author, say why you are writing to them (no answer from the first author, the address no longer
+  works, or the first author named them in a reply). To an editor, be brief and factual and mention the journal's data policy.
 - A reply (kind reply) answers what the author wrote: thank them, then ask clearly for what is still missing.
 Kinds: request, reminder, coauthor, editor, reply.
 
