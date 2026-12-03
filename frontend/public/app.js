@@ -423,7 +423,7 @@ function progressStrip(cases) {
       class: `seg s-${lane(c)}`, href: `#/papers/${c.id}`, title: `${c.title || c.doi}: ${STATES[lane(c)]?.text || lane(c)}`,
       "aria-label": `${c.title || c.doi}, ${STATES[lane(c)]?.text || lane(c)}`,
     }))),
-    el("ul", { class: "legend" }, counts.map(([s, n]) => el("li", {}, el("span", { class: `dot s-${s}` }), `${n} ${STATES[s].text}`))));
+    el("ul", { class: "legend" }, counts.map(([s, n]) => el("li", {}, el("span", { class: `dot s-${s}` }), s === "working" ? `agents working on ${plural(n, "paper", "papers")}` : `${n} ${STATES[s].text}`))));
 }
 
 function card(n, what, go, href, lit = false) {
