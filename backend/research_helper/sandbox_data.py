@@ -276,7 +276,7 @@ PAPERS = [
            [("child_id", "id:CH"), ("crossing", "group"), ("age", "int:6-14"), ("wait_s", "int:2-90")]),
     _paper(54, "transport", "GPS tracking of school vans in Hyderabad", "Sandbox Road Safety", 2025,
            "Data are available from the corresponding author upon request.", [_author("Owais Jamali", "injection")],
-           "vans", 120, 2, "120 school vans carried a GPS tracker for one term.",
+           "vans", 120, 2, "120 school vans were followed for one term, half of them with a GPS tracker.",
            [("van_id", "id:V"), ("tracking", "group"), ("max_speed_kmh", "int:30-95"), ("late_arrivals", "int:0-20")]),
     _paper(55, "transport", "Cycling counts on the canal road in Lahore", "Sandbox Urban Mobility", 2024,
            PUBLIC, [_author("Laila Hamid", "yes")], "count points", 60, 2,
