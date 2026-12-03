@@ -254,7 +254,7 @@ PAPERS = [
            [("rider_id", "id:R"), ("rider_group", "group"), ("trips_per_week", "int:0-14"), ("feels_safe", "cat:yes|no")]),
     _paper(49, "transport", "Earnings of ride-hailing drivers in Karachi", "Sandbox Journal of Logistics", 2025,
            "The data are available from the corresponding author upon request.", [_author("Junaid Mirza", "later")],
-           "drivers", 240, 2, "240 drivers kept a trip diary for two weeks.",
+           "drivers", 240, 2, "240 drivers, by car or motorbike, reported their average hours and earnings per day.",
            [("driver_id", "id:D"), ("vehicle", "group"), ("hours_per_day", "int:4-14"), ("daily_earnings_pkr", "int:1500-9000")]),
     _paper(50, "transport", "Electric rickshaws and running costs in Multan", "Sandbox Urban Mobility", 2024,
            "Data can be obtained from the authors on request.", [_author("Nasir Bhatti", "delayed")], "rickshaws", 150, 2,
