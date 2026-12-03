@@ -471,6 +471,14 @@ function feedLine(e, titles) {
     el("div", {}, el("span", { class: "who" }, d.who), d.text, d.why ? el("span", { class: "why" }, d.why) : null));
 }
 
+// The newest decisions first; past the first three they fold away so the paper page stays short.
+function decisionsFeed(events, titles) {
+  const lines = events.map((e) => feedLine(e, titles));
+  if (lines.length <= 3) return el("div", { class: "feed" }, lines);
+  return el("div", { class: "feed" }, lines.slice(0, 3),
+    el("details", { class: "more-lines" }, el("summary", {}, `Show all ${lines.length}`), lines.slice(3)));
+}
+
 // One button moves the clock straight to the next thing that will happen, so every click does real work.
 function sandboxClock(feed, onMoved) {
   const next = feed.next || { kind: "done", what: "Nothing more happens on its own" };
@@ -553,7 +561,14 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
   const ready = cases.filter((c) => group(c) === "found").length + count("data_received");
   const waiting = pending.emails.length;
   const titles = titlesOf(cases);
-  const recent = feed.events.filter((e) => RECENT_ACTIONS.has(e.action)).slice(-10).reverse();
+  // The same line for the same paper (a wait, then another wait) shows once, at its newest time, with a count.
+  const groups = new Map();
+  for (const e of feed.events.filter((x) => RECENT_ACTIONS.has(x.action)).reverse()) {
+    const key = `${e.case_id}|${describe(e).text}`;
+    if (groups.has(key)) groups.get(key).times += 1;
+    else groups.set(key, { e, times: 1 });
+  }
+  const recent = [...groups.values()].slice(0, 10);
   slots.sub.textContent = review
     ? `${review.title}${review.prospero_id ? `, PROSPERO ${review.prospero_id}` : ""}, ${cases.length} papers`
     : "No review yet. The numbers below fill in once you start one";
@@ -565,9 +580,9 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
     card(count("waiting_researcher"), count("waiting_researcher") === 1 ? "paper needs you" : "papers need you", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
   slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh) : "");
   slots.recent.replaceChildren(recent.length
-    ? el("ol", { class: "timeline" }, recent.map((e) => {
+    ? el("ol", { class: "timeline" }, recent.map(({ e, times }) => {
         const d = describe(e);
-        return el("li", {}, el("time", { datetime: e.created_at }, when(e.created_at, true)),
+        return el("li", {}, el("time", { datetime: e.created_at }, times > 1 ? `${times} times, last ${when(e.created_at, true)}` : when(e.created_at, true)),
           el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
       }))
     : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"));
@@ -797,7 +812,7 @@ async function paperPage(id) {
             el("a", { href: fileUrl(f.id) }, f.filename),
             el("span", { class: "faint" }, `sent ${when(f.created_at, true)}`)))) : null),
         el("section", { class: "panel" }, el("h2", {}, "Decisions"),
-          el("div", { class: "feed" }, data.events.slice().reverse().map((e) => feedLine(e, { [c.id]: c.title || c.doi })))))),
+          decisionsFeed(data.events.slice().reverse(), { [c.id]: c.title || c.doi })))),
   );
 }
 
@@ -960,13 +975,17 @@ async function emailsPage() {
   }
   const result = el("div", { class: "approve-result", role: "status" });
   const again = () => { if (location.hash === "#/emails") route(); };
-  const approve = el("button", { type: "button", disabled: !canSend,
-    onclick: (e) => sendApproved(review.id, null, e.target, result, again) },
+  // The same button at the top and the bottom, so a long list does not hide it.
+  const topResult = el("div", { class: "approve-result", role: "status" });
+  const approveAll = (out) => el("button", { type: "button", disabled: !canSend,
+    onclick: (e) => sendApproved(review.id, null, e.target, out, again) },
   `Approve and send all ${emails.length}`);
+  const approve = approveAll(result);
   show(withSide([
     head("Emails waiting for you", "Read each email the agents wrote. Send them one at a time, or approve all at once and later emails of this review follow the same rules without asking again."),
     canSend ? null : el("p", { class: "notice" }, "Connect your Gmail on the Account page to send these. Until then they stay here as drafts. ",
       el("a", { href: "#/account" }, "Go to Account")),
+    emails.length > 1 ? el("div", { class: "row actions" }, approveAll(topResult), topResult) : null,
     emails.map((m) => el("article", { class: "draft" },
       el("div", { class: "paper-letter" },
         el("dl", {}, el("dt", {}, "To"), el("dd", {}, m.to), el("dt", {}, "Subject"), el("dd", {}, m.subject), el("dt", {}, "Paper"), el("dd", {}, m.title || "")),

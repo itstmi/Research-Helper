@@ -549,3 +549,9 @@ button.small { padding: 4px 10px; font-size: 12.5px; }
   main, main * { color: #111 !important; }
 }
 .main-col { min-width: 0; }
+
+/* Older decisions fold away under "Show all" */
+.more-lines summary { cursor: pointer; color: var(--lamp); padding: 8px 10px; font-size: 14px; }
+.more-lines[open] summary { margin-bottom: 4px; }
+/* On a phone the sandbox banner already has Exit sandbox, so the nav does not repeat it */
+@media (max-width: 560px) { body.in-sandbox #mode-toggle { display: none; } }
