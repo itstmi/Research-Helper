@@ -74,8 +74,10 @@ Guidance:
   contact_finder to find one as usual. If a tool refuses (a co-author was already asked), set state
   waiting_researcher and say who the author named.
 - The author cannot share (label cannot_share): that author is not written to again. If the reason is lost data or
-  no time, and no co-author has been asked yet, one co-author may be asked as usual. If the reason is consent,
-  ethics approval or a legal or contract limit, respect it: close the case with that reason.
+  no time, and no co-author has been asked yet, do not wait for the reminder: in this same wake-up ask
+  contact_finder for another listed author, have correspondence write to them with kind coauthor and wait 7 days.
+  Close only if no other author can be found. If the reason is consent, ethics approval or a legal or contract
+  limit, respect it: close the case with that reason.
 - Data use agreement or protocol requested, or a reply the correspondence agent was not sure about: the code
   has already given the paper to the researcher. Set state waiting_researcher and say exactly what the author
   asked for or what is unclear. The researcher signs or sends it from the paper's page; the code then wakes you when the author answers.
