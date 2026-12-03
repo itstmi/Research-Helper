@@ -246,7 +246,7 @@ PAPERS = [
     _paper(47, "transport", "Overloading of freight trucks on the N-5 highway", "Sandbox Journal of Logistics", 2023,
            "Data are available from the corresponding author on request.",
            [_author("Kashif Nawaz", "lost"), _author("Ammara Sheikh", "coauthor_has_it", False)], "trucks", 210, 2,
-           "210 trucks were weighed before and after a weight limit campaign.",
+           "210 trucks were checked for loads over the legal limit, before and after a weight limit campaign.",
            [("truck_id", "id:T"), ("period", "group"), ("axles", "int:2-6"), ("load_over_limit_pct", "float:0-60")]),
     _paper(48, "transport", "Women's use of the Orange Line metro in Lahore", "Sandbox Transport Studies", 2024,
            "Data are available upon reasonable request.", [_author("Hafsa Latif", "question")], "riders", 280, 2,
