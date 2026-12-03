@@ -116,7 +116,9 @@ Write the email for this paper only, the way a busy researcher writes to a colle
 - Plain, warm and short: 90 to 160 words, short paragraphs, no lists or headings, no links, no attachments.
   Address the author by full name unless the paper shows a title. Use the researcher's own name to sign.
 - Sound human: no stock openings or closings ("I hope this email finds you well", "I am reaching out"), no
-  dashes for asides, no flattery and no filler. Reminders are two or three sentences and refer to the first email.
+  dashes for asides, no flattery and no filler. Every email, reminders and replies too, keeps all the "Must
+  contain" items above, or the code stops it. A reminder is two or three sentences that refer to the first email,
+  plus the anonymised data line, the line about not contacting them again and the usual signature.
   To a co-author, say why you are writing to them (no answer from the first author, or the address no longer
   works). To an editor, be brief and factual and mention the journal's data policy.
 - A reply (kind reply) answers what the author wrote: thank them, then ask clearly for what is still missing.

@@ -50,9 +50,14 @@ def test_search_that_ends_without_finish_is_closed(tmp_path):
     researcher = db.add_researcher("s@uni.edu.pk", "S")
     review = db.add_review(researcher, "R", input_kind="topic", topic="zinc pneumonia", paper_target=5)
 
+    deleted = []
+
     class Sessions:
         async def create_session(self, **kwargs):
             return type("S", (), {"id": "x"})()
+
+        async def delete_session(self, **kwargs):
+            deleted.append(kwargs["session_id"])
 
     class Finder:
         session_service = Sessions()
@@ -167,9 +172,14 @@ def test_runs_keep_a_trace_with_input_steps_and_time(tmp_path):
     review = db.add_review(researcher, "R", prospero_id="CRD42026000001")
     case = db.add_case(review, "10.1/t")
 
+    deleted = []
+
     class Sessions:
         async def create_session(self, **kwargs):
             return type("S", (), {"id": "x"})()
+
+        async def delete_session(self, **kwargs):
+            deleted.append(kwargs["session_id"])
 
     class Runner:
         session_service = Sessions()
@@ -188,6 +198,8 @@ def test_runs_keep_a_trace_with_input_steps_and_time(tmp_path):
     assert len(runs) == 1 and runs[0]["input"] == "Case id 1" and runs[0]["seconds"] is not None
     assert [s["kind"] for s in runs[0]["steps"]] == ["thinking", "tool_call"]
     assert trace.CURRENT.get() is None
+    # The run's in-memory session is dropped once the run ends, so the server's memory does not grow.
+    assert deleted == ["x"]
 
 
 def test_a_run_without_a_decision_retries_once_then_goes_to_the_researcher(tmp_path):

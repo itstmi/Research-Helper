@@ -35,7 +35,7 @@ class Engine:
         """One agent run with its trace: the input, every step inside it and how long it took."""
         run_id = self.db.start_run(agent, reason, message, review_id=review_id, case_id=case_id)
         token = trace.CURRENT.set((self.db, run_id))
-        started, error = time.monotonic(), None
+        started, error, session = time.monotonic(), None, None
         try:
             session = await runner.session_service.create_session(app_name=APP, user_id=user_id)
             content = types.Content(role="user", parts=[types.Part(text=message)])
@@ -48,6 +48,9 @@ class Engine:
         finally:
             trace.CURRENT.reset(token)
             self.db.finish_run(run_id, time.monotonic() - started, error)
+            if session is not None:
+                # The database is the memory between runs; the in-memory session would only grow the server's RAM.
+                await runner.session_service.delete_session(app_name=APP, user_id=user_id, session_id=session.id)
 
     async def search(self, review_id):
         """Run the paper finder for a topic review until it calls finish_search."""

@@ -17,7 +17,10 @@ def test_approval_blocks_the_clock(tmp_path):
     case = db.add_case(review, "10.5555/sandbox.001", title="Vitamin D trial")
     db.add_message(case, "out", "Dear Dr Rahman", status="awaiting_approval", subject="Data request")
     assert clock.next_step(db, review)["kind"] == "approve"
+    assert clock.next_step(db, review)["what"].startswith("Approve the waiting email.")
     assert clock.jump(db, review) is None
+    db.add_message(case, "out", "Dear Dr Rahman", status="awaiting_approval", subject="Data request")
+    assert clock.next_step(db, review)["what"].startswith("Approve the 2 waiting emails.")
 
 
 def test_jump_lands_on_the_next_reply(tmp_path):

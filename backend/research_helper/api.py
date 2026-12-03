@@ -324,7 +324,11 @@ async def login(data: Login, request: Request, response: Response):
     if not await turnstile_ok(data.turnstile_token, client_ip(request)):
         raise HTTPException(400, "The human check failed. Reload the page and try again.")
     key = (client_ip(request), data.email.lower())
-    attempts = [t for t in failed_logins.get(key, []) if t > time.time() - 900]
+    cutoff = time.time() - 900
+    for old in [k for k, times in failed_logins.items() if not times or times[-1] <= cutoff]:
+        # Attempts older than the 15 minute window no longer count, so they are not kept.
+        failed_logins.pop(old, None)
+    attempts = [t for t in failed_logins.get(key, []) if t > cutoff]
     if len(attempts) >= 5:
         raise HTTPException(429, "Too many attempts. Try again in 15 minutes.")
     researcher = live_db.get_researcher_by_email(data.email)
@@ -560,6 +564,9 @@ async def answer(case_id: int, data: Answer, space=Depends(workspace), researche
         raise HTTPException(404, "Case not found")
     if case["state"] != "waiting_researcher":
         raise HTTPException(400, "This paper is not waiting for you")
+    if space.lock.locked():
+        # A reply may be read right now; the agents' decision must not undo the researcher's.
+        raise HTTPException(409, "The agents are working right now. Try again in a minute.")
     note = data.note.strip()
     later = (db.now() + timedelta(days=14)).isoformat(timespec="seconds")
     if data.action == "close":

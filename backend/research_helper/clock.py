@@ -42,7 +42,8 @@ def next_step(db, review_id):
     last_kind = db.last_sent_kind(wake["id"]) if wake else None
     if waiting:
         return {"at": None, "kind": "approve",
-                "what": "Approve the first email. Nothing is sent and the clock has nothing to move to until you do"}
+                "what": ("Approve the waiting email" if waiting == 1 else f"Approve the {waiting} waiting emails")
+                + ". Nothing is sent and the clock has nothing to move to until you do"}
     options = []
     if reply:
         options.append((reply["due_at"], f"{_sender(json.loads(reply['reply']))} about {_short(reply['title'] or reply['doi'])}"))

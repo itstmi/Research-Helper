@@ -342,6 +342,8 @@ class Database:
     # Session times use the real clock, not the sandbox clock.
     def add_session(self, token_hash, researcher_id, expires_at):
         with self.connect() as conn:
+            # Expired logins are of no use, so they are cleared whenever someone logs in.
+            conn.execute("DELETE FROM sessions WHERE expires_at <= ?", (datetime.now(timezone.utc).isoformat(),))
             conn.execute("INSERT INTO sessions (token_hash, researcher_id, expires_at) VALUES (?, ?, ?)",
                          (token_hash, researcher_id, expires_at))
 

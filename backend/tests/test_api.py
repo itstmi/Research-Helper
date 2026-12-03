@@ -328,3 +328,34 @@ def test_the_researcher_can_ask_for_the_missing_part(client, api):
     space.db.update_case(second["id"], state="data_received")
     space.db.add_message(second["id"], "in", "From: a@example.org\n\nNo more.", status="labelled", label="refused")
     assert client.post(f"/api/cases/{second['id']}/ask_more?mode=sandbox", json=note).status_code == 400
+
+
+def test_a_paper_waiting_for_the_researcher_is_not_changed_while_the_agents_work(client, api):
+    import asyncio
+    signup(client, "busy@uni.edu.pk")
+    review_id = client.post("/api/reviews?mode=sandbox", json={"title": "Busy review", "papers": 1}).json()["id"]
+    me = client.get("/api/me").json()["researcher"]
+    space = api.sandbox_for(me["id"])
+    case = space.db.list_cases(review_id, me["id"])[0]
+    space.db.update_case(case["id"], state="waiting_researcher", next_wake_at=None)
+    url = f"/api/cases/{case['id']}/answer?mode=sandbox"
+
+    async def held():
+        await space.lock.acquire()
+    asyncio.run(held())
+    try:
+        assert client.post(url, json={"action": "close"}).status_code == 409
+    finally:
+        space.lock.release()
+    assert space.db.get_case(case["id"])["state"] == "waiting_researcher"
+    assert client.post(url, json={"action": "close"}).status_code == 200
+
+
+def test_expired_logins_are_cleared_at_the_next_login(api):
+    db = api.live_db
+    researcher = db.add_researcher("expired@uni.edu.pk", "Expired")
+    db.add_session("stale-hash", researcher, "2000-01-01T00:00:00+00:00")
+    db.add_session("fresh-hash", researcher, "2999-01-01T00:00:00+00:00")
+    with db.connect() as conn:
+        kept = {r["token_hash"] for r in conn.execute("SELECT token_hash FROM sessions WHERE researcher_id = ?", (researcher,))}
+    assert kept == {"fresh-hash"}
