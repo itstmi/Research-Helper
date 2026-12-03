@@ -237,6 +237,9 @@ select { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid
 .timeline time { display: block; color: var(--faint); font-size: 12.5px; }
 .timeline a { color: var(--paper); text-decoration: none; }
 .timeline a:hover { color: var(--lamp); }
+.pager { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-size: 13px; }
+.pager button:disabled { cursor: default; opacity: .35; }
+.pager button { min-width: 34px; font-size: 16px; line-height: 1; padding: 4px 10px 6px; }
 .feed .line { display: grid; grid-template-columns: 22px 1fr; gap: 8px; }
 
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }

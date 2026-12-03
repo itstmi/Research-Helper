@@ -535,7 +535,6 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
     if (groups.has(key)) groups.get(key).times += 1;
     else groups.set(key, { e, times: 1 });
   }
-  const recent = [...groups.values()].slice(0, 10);
   slots.sub.textContent = review
     ? `${review.title}${review.prospero_id ? `, PROSPERO ${review.prospero_id}` : ""}, ${cases.length} papers`
     : "No review yet. The numbers below fill in once you start one";
@@ -546,13 +545,8 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
     card(ready, ready === 1 ? "dataset ready for you" : "datasets ready for you", "Public or received", "#/papers?show=ready", ready > 0),
     card(count("waiting_researcher"), count("waiting_researcher") === 1 ? "paper needs you" : "papers need you", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
   slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh) : "");
-  slots.recent.replaceChildren(recent.length
-    ? el("ol", { class: "timeline" }, recent.map(({ e, times }) => {
-        const d = describe(e);
-        return el("li", {}, el("time", { datetime: e.created_at }, times > 1 ? `${times} times, last ${when(e.created_at, true)}` : when(e.created_at, true)),
-          el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
-      }))
-    : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"));
+  slots.recentItems = [...groups.values()];
+  fillRecent(slots, review);
   const lastRuns = (runs?.runs || []).slice(-4).reverse();
   slots.feed.replaceChildren(
     el("p", { class: `agents-now${feed.busy ? " busy" : ""}`, role: "status" }, feed.busy ? "Working now" : "Resting until the next reply or date"),
@@ -563,6 +557,30 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
           el("span", { class: "faint" }, r.seconds == null ? "still working" : `${Math.round(r.seconds)} s, ${when(r.started_at, true)}`),
           el("span", { class: "why" }, `Why: ${r.reason}`))))
       : el("p", { class: "muted" }, "The agents are idle until there are papers to work on"));
+}
+
+const RECENT_PAGE = 10;
+
+function fillRecent(slots, review) {
+  const items = slots.recentItems;
+  const pages = Math.max(1, Math.ceil(items.length / RECENT_PAGE));
+  const page = Math.min(slots.recentPage || 0, pages - 1);
+  slots.recentPage = page;
+  const shown = items.slice(page * RECENT_PAGE, (page + 1) * RECENT_PAGE);
+  const go = (to) => () => { slots.recentPage = to; fillRecent(slots, review); };
+  slots.recent.replaceChildren(shown.length
+    ? el("ol", { class: "timeline" }, shown.map(({ e, times }) => {
+        const d = describe(e);
+        return el("li", {}, el("time", { datetime: e.created_at }, times > 1 ? `${times} times, last ${when(e.created_at, true)}` : when(e.created_at, true)),
+          el("a", { href: e.case_id ? `#/papers/${e.case_id}` : "#/papers" }, el("span", { "aria-hidden": "true" }, d.icon), " ", d.text));
+      }))
+    : el("p", { class: "muted" }, review ? "Nothing yet. The agents are finding and reading the papers" : "Nothing yet"),
+    pages > 1
+      ? el("nav", { class: "pager", "aria-label": "Recent pages" },
+          el("button", { class: "quiet small", type: "button", "aria-label": "Newer", title: "Newer", disabled: page === 0, onclick: go(page - 1) }, "‹"),
+          el("span", { class: "faint" }, `Page ${page + 1} of ${pages}`),
+          el("button", { class: "quiet small", type: "button", "aria-label": "Older", title: "Older", disabled: page === pages - 1, onclick: go(page + 1) }, "›"))
+      : "");
 }
 
 const AGENT_NAMES = { orchestrator: "Orchestrator", paper_finder: "Paper finder" };
