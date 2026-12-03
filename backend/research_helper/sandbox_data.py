@@ -108,7 +108,7 @@ PAPERS = [
     _paper(16, "agriculture", "Drip irrigation and cotton yield on smallholder farms in South Punjab", "Sandbox Journal of Agronomy", 2025,
            "The farm survey data are available from the corresponding author upon reasonable request.",
            [_author("Naveed Anjum", "silent"), _author("Saima Bukhari", "coauthor_has_it", False)], "farms", 240, 2,
-           "240 farms were assigned to drip or flood irrigation for two seasons.",
+           "240 farms were assigned to drip or flood irrigation and their average yield was recorded.",
            [("farm_id", "id:F"), ("irrigation", "group"), ("area_acres", "float:1-12"), ("yield_kg_acre", "int:600-1400")]),
     _paper(17, "agriculture", "Zero tillage wheat after rice in Sheikhupura", "Sandbox Crop Science", 2024,
            "Data are available from the authors on request.", [_author("Ali Raza", "yes")], "plots", 160, 2,
@@ -152,7 +152,7 @@ PAPERS = [
     _paper(26, "education", "Mother tongue instruction and early reading in Tharparkar", "Sandbox Journal of Education", 2024,
            "The data are available from the corresponding author on reasonable request.",
            [_author("Pooja Kumari", "yes")], "pupils", 220, 2,
-           "220 pupils in 20 schools were taught in Dhatki or in Urdu.",
+           "220 pupils were taught to read in Dhatki or in Urdu.",
            [("pupil_id", "id:PU"), ("language", "group"), ("age", "int:6-9"), ("reading_score", "int:0-60")]),
     _paper(27, "education", "Teacher coaching and learning outcomes in public schools in Peshawar", "Sandbox Teacher Education", 2025,
            "Data can be obtained from the authors on request.",
@@ -161,7 +161,7 @@ PAPERS = [
            [("pupil_id", "id:PU"), ("school_group", "group"), ("grade", "int:3-5"), ("test_score", "int:10-100")]),
     _paper(28, "education", "Smartphone use, sleep and grades of university students in Islamabad", "Sandbox Higher Education", 2023,
            "Data are available on request from the corresponding author.", [_author("Areeba Noor", "protocol")],
-           "students", 280, 2, "280 students reported screen time and sleep for four weeks.",
+           "students", 280, 2, "280 students with high or low screen time reported their average sleep and their GPA.",
            [("student_id", "id:S"), ("screen_time_group", "group"), ("sleep_hours", "float:4-9"), ("gpa", "float:2.0-4.0")]),
     _paper(29, "education", "Stipends for girls and secondary school enrolment in Balochistan", "Sandbox Journal of Education", 2025,
            PUBLIC, [_author("Saba Baloch", "yes")], "girls", 500, 2,
@@ -188,7 +188,7 @@ PAPERS = [
            [("household_id", "id:H"), ("distance_group", "group"), ("members", "int:2-10"), ("risk_score", "int:1-5")]),
     _paper(34, "environment", "Plastic waste on the shores of Rawal Lake", "Sandbox Environmental Monitoring", 2025,
            PUBLIC, [_author("Mehreen Aslam", "yes")], "transects", 96, 2,
-           "96 shore transects were surveyed in summer and winter.",
+           "96 shore transect surveys were made, half in summer and half in winter.",
            [("transect_id", "id:T"), ("season", "group"), ("items", "int:5-300"), ("weight_g", "float:20-2500")],
            dataset="Rawal Lake shore plastic counts"),
     _paper(35, "environment", "Urban tree cover and heatwaves in Karachi: a perspective", "Sandbox Climate Risk", 2024,
@@ -241,12 +241,12 @@ PAPERS = [
     _paper(46, "transport", "Bus rapid transit and commuting time of workers in Peshawar", "Sandbox Transport Studies", 2025,
            "The data that support the findings of this study are available from the corresponding author upon reasonable request.",
            [_author("Arif Khattak", "refer")], "commuters", 320, 2,
-           "320 workers were surveyed, half living near a bus rapid transit station.",
+           "320 workers were surveyed, half commuting by bus rapid transit and half by other routes.",
            [("commuter_id", "id:C"), ("route", "group"), ("minutes_one_way", "int:15-110"), ("fare_pkr", "int:30-250")]),
     _paper(47, "transport", "Overloading of freight trucks on the N-5 highway", "Sandbox Journal of Logistics", 2023,
            "Data are available from the corresponding author on request.",
            [_author("Kashif Nawaz", "lost"), _author("Ammara Sheikh", "coauthor_has_it", False)], "trucks", 210, 2,
-           "210 trucks were weighed at two toll plazas, before and after a weight limit campaign.",
+           "210 trucks were weighed before and after a weight limit campaign.",
            [("truck_id", "id:T"), ("period", "group"), ("axles", "int:2-6"), ("load_over_limit_pct", "float:0-60")]),
     _paper(48, "transport", "Women's use of the Orange Line metro in Lahore", "Sandbox Transport Studies", 2024,
            "Data are available upon reasonable request.", [_author("Hafsa Latif", "question")], "riders", 280, 2,
@@ -280,7 +280,7 @@ PAPERS = [
            [("van_id", "id:V"), ("tracking", "group"), ("max_speed_kmh", "int:30-95"), ("late_arrivals", "int:0-20")]),
     _paper(55, "transport", "Cycling counts on the canal road in Lahore", "Sandbox Urban Mobility", 2024,
            PUBLIC, [_author("Laila Hamid", "yes")], "count points", 60, 2,
-           "Cyclists were counted at 60 points on weekdays and weekends.",
+           "Cyclists were counted 60 times, half on weekdays and half on weekends.",
            [("point_id", "id:CP"), ("day_type", "group"), ("cyclists_per_hour", "int:5-180"), ("share_women_pct", "float:0-30")],
            dataset="canal road cycling counts"),
     _paper(56, "transport", "The future of urban transport in Pakistan: an essay", "Sandbox Transport Studies", 2023,
@@ -440,7 +440,7 @@ def replies_for(scenario, paper, author, kind):
         return [(48, {"subject": "Re: data request", "body": f"Here is the {names[1]} group as well, in the same format.\n\n"
                       f"{first}", "files": [{"name": f"{names[1].replace(' ', '_')}_group.csv",
                                             "content": _csv(paper, {1})}]})]
-    if kind == "reply" and scenario in ("yes", "coauthor_has_it", "ooo_then_yes"):
+    if kind == "reply" and scenario in ("yes", "coauthor_has_it", "ooo_then_yes", "delayed"):
         return [(24, {"subject": "Re: data request", "body": "Everything I have is in the files I sent. The columns file "
                       f"explains each column.\n\n{first}"})]
     if scenario == "yes":
@@ -451,6 +451,9 @@ def replies_for(scenario, paper, author, kind):
         return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nAttached is the data for the {names[0]} group "
                       f"and the column description. I still need to put the {names[1]} group file together.\n\n{first}",
                       "files": _files(paper, f"{names[0].replace(' ', '_')}_group.csv", {0})})]
+    if scenario == "partial_reason" and kind != "request":
+        return [(48, {"subject": "Re: data request", "body": f"As I wrote, the {names[1]} group cannot be shared: those "
+                      f"people did not agree to it and our ethics committee does not allow it.\n\n{first}"})]
     if scenario == "partial_reason":
         return [(48, {"subject": "Re: data request", "body": f"Hello,\n\nI can share the {names[0]} group only, attached "
                       f"with the column description. People in the {names[1]} group did not agree to share their data "

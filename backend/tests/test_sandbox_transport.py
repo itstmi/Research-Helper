@@ -37,6 +37,12 @@ def test_lost_data_has_a_coauthor_with_a_copy():
     assert replies(47, index=1)[0][1]["files"]
 
 
+def test_follow_up_answers_do_not_resend_the_same_files():
+    assert not replies(50, "reply")[0][1].get("files")
+    later = replies(32, "reply")[0][1]
+    assert not later.get("files") and "ethics" in later["body"]
+
+
 def test_question_then_data_after_our_answer():
     first = replies(48)
     assert "?" in first[0][1]["body"] and not first[0][1].get("files")

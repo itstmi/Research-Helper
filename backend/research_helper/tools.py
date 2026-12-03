@@ -538,7 +538,7 @@ def _build_tools(ctx):
 
     def label_reply(case_id: int, message_id: int, label: str, confidence: float, summary: str) -> dict:
         """Label an incoming reply. label: data_sent, partial_data, refused, bounce, dua_required,
-        protocol_required, out_of_office, ask_other_author, editor_reply, other. confidence 0 to 1."""
+        protocol_required, out_of_office, ask_other_author, cannot_share, editor_reply, other. confidence 0 to 1."""
         message = db.get_message(message_id)
         if not message or message["case_id"] != case_id or message["direction"] != "in":
             return {"error": "No such incoming message for this case"}
@@ -562,8 +562,8 @@ def _build_tools(ctx):
                               "address of the same author or another listed author.",
                     "refused": "Nobody on this paper will be written to again.",
                     "cannot_share": "This author will not be written to again. If the reason was lost data or no "
-                                    "time, one co-author may still be asked; if it was consent, ethics or a legal "
-                                    "limit, close the request with that reason.",
+                                    "time, the orchestrator asks one co-author now; if it was consent, ethics or a "
+                                    "legal limit, the request closes with that reason.",
                 }[label]
         log(case_id, "correspondence", "reply_labelled",
             {"message_id": message_id, "label": label, "confidence": confidence, "summary": summary,
