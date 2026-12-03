@@ -453,26 +453,49 @@ function decisionsFeed(events, titles) {
     el("details", { class: "more-lines" }, el("summary", {}, `Show all ${lines.length}`), lines.slice(3)));
 }
 
-function sandboxClock(feed, onMoved) {
+function lens() {
+  return el("span", { class: "lens", "aria-hidden": "true", style: `--lag: -${(Date.now() % 3600) / 1000}s` },
+    el("i"), el("i"), el("i"), el("b"));
+}
+
+function workLines(feed, titles) {
+  const since = feed.events.filter((e) => e.id > (state.clockFrom ?? 0));
+  const lines = since.slice(-3).map((e) => describe(e, titles).text);
+  if (!lines.length) lines.push("Waking the agents…");
+  const last = lines.at(-1);
+  const changed = last !== state.clockLast;
+  state.clockLast = last;
+  return el("span", { class: "work-lines" },
+    lines.map((t, i) => el("span", { class: i < lines.length - 1 ? "" : changed ? "now new" : "now" }, t)));
+}
+
+function sandboxClock(feed, onMoved, titles) {
   const next = feed.next || { kind: "done", what: "Nothing more happens on its own" };
   const canMove = !feed.busy && (next.kind === "later" || next.kind === "due");
-  const status = el("span", { class: feed.busy ? "busy" : "" }, feed.busy
-    ? "Agents are working on the last step…"
+  const status = el("span", {}, feed.busy
+    ? [lens(), workLines(feed, titles)]
     : next.kind === "later" ? `Next, on ${when(next.at, true)}: ${next.what}`
     : next.kind === "due" ? `Now: ${next.what}` : next.what);
+  status.className = feed.busy ? "working" : "";
   const button = el("button", {
     type: "button", disabled: !canMove,
     onclick: async (e) => {
-      e.target.disabled = true;
+      const target = e.currentTarget;
+      target.disabled = true;
+      target.textContent = "Agents working";
+      state.clockFrom = feed.events.at(-1)?.id ?? 0;
+      status.className = "working";
+      status.replaceChildren(lens(), workLines({ events: [] }, titles));
       try { await api(`/api/reviews/${state.reviewId}/advance`, { method: "POST", body: { to_next: true } }); }
       catch (error) {
+        status.className = "";
         status.textContent = error.message;
         setTimeout(onMoved, 4000);
         return;
       }
       onMoved();
     },
-  }, next.kind === "due" ? "Run it now" : "Go to next step");
+  }, feed.busy ? "Agents working" : next.kind === "due" ? "Run it now" : "Go to next step");
   return el("section", { class: "clock", "aria-label": "Sandbox clock" },
     el("div", {}, el("span", { class: "label" }, "Sandbox date"), el("strong", {}, when(feed.clock, true))),
     status,
@@ -544,7 +567,7 @@ function fillDashboard(slots, review, [cases, pending, feed, runs], refresh) {
     card(count("waiting_reply"), count("waiting_reply") === 1 ? "author has not replied yet" : "authors have not replied yet", "See who and since when", "#/papers?show=waiting_reply"),
     card(ready, ready === 1 ? "dataset ready for you" : "datasets ready for you", "Public or received", "#/papers?show=ready", ready > 0),
     card(count("waiting_researcher"), count("waiting_researcher") === 1 ? "paper needs you" : "papers need you", "See what is asked", "#/papers?show=waiting_researcher", count("waiting_researcher") > 0));
-  slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh) : "");
+  slots.clock.replaceChildren(sandbox() && review ? sandboxClock(feed, refresh, titles) : "");
   slots.recentItems = [...groups.values()];
   fillRecent(slots, review);
   const lastRuns = (runs?.runs || []).slice(-4).reverse();
