@@ -307,7 +307,7 @@ def test_the_environment_overrides_the_orchestrator_default(monkeypatch):
     monkeypatch.setenv("THINKING_LEVEL_ORCHESTRATOR", "High ")
     try:
         assert importlib.reload(config).THINKING_LEVELS["orchestrator"] == "high"
-        monkeypatch.delenv("THINKING_LEVEL_ORCHESTRATOR")
+        monkeypatch.setenv("THINKING_LEVEL_ORCHESTRATOR", "")  # an empty line in .env keeps the default
         assert importlib.reload(config).THINKING_LEVELS["orchestrator"] == "medium"
         assert importlib.reload(config).THINKING_LEVELS["correspondence"] == ""
     finally:

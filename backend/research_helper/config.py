@@ -47,8 +47,8 @@ OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 # Which model each agent uses: "gemini:<model id>" or "openai:<model id>". Empty means GEMINI_MODEL.
 AGENTS = ("paper_finder", "orchestrator", "contact_finder", "correspondence", "data_checker")
 AGENT_MODELS = {name: os.environ.get(f"MODEL_{name.upper()}", "").strip() for name in AGENTS}
-THINKING_LEVELS = {name: os.environ.get(f"THINKING_LEVEL_{name.upper()}", THINKING_LEVEL_DEFAULTS.get(name, ""))
-                   .strip().lower() for name in AGENTS}
+THINKING_LEVELS = {name: (os.environ.get(f"THINKING_LEVEL_{name.upper()}", "").strip()
+                          or THINKING_LEVEL_DEFAULTS.get(name, "")).lower() for name in AGENTS}
 # Sent to Crossref, Unpaywall and NCBI so they can reach us about our requests (Unpaywall needs it).
 CONTACT_EMAIL = os.environ.get("CONTACT_EMAIL", "")
 # Optional: CORE works without a key at lower limits.
