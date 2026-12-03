@@ -160,7 +160,7 @@ export const WORDS = [
   ["Evidence line", "The exact line from the paper or web page where an email address was found. Every contact shows one"],
   ["Encrypted", "Scrambled with a secret key so nobody who sees the stored text can use it. Your Gmail connection key is stored this way"],
   ["Live", "The real mode. Real papers, real authors and emails from your own Gmail"],
-  ["Sandbox", "A test lab with made-up papers in eight fields and made-up authors who reply in every way a real author might. Nobody real is emailed. Each sandbox review starts on today's date and one button moves time to the next step, so 14 days pass in minutes"],
+  ["Sandbox", "A test lab with made-up papers in nine fields and made-up authors who reply in every way a real author might. Nobody real is emailed. Each sandbox review starts on today's date and one button moves time to the next step, so 14 days pass in minutes"],
 ];
 
 export const STEPS = [

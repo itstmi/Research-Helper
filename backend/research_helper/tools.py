@@ -16,7 +16,7 @@ from research_helper.sources import data_links_in, email_in_source, find_upon_re
 STEPS = ["request", "reminder", "coauthor", "editor", "closed"]
 REMINDER_AFTER_HOURS = 14 * 24
 DAILY_EMAIL_LIMIT = 40
-# How many paper searches one review may run. The sandbox has 45 papers, so a few searches find them all.
+# How many paper searches one review may run. The sandbox has few papers, so a few searches find them all.
 SEARCH_LIMIT = 8
 SANDBOX_SEARCH_LIMIT = 4
 DATA_VERDICTS = {"complete", "partial", "unclear"}
@@ -725,8 +725,8 @@ def _build_tools(ctx):
             matched, note = sandbox_data.search(query)
             works = [{"doi": p["doi"], "title": p["title"], "year": p["year"], "journal": p["journal"],
                       "is_oa": True, "abstract": f"{p['methods']} {p['statement']}"} for p in matched] if page == 1 else []
-            note = note or ("The sandbox test lab has 45 made-up papers in total. These are all that match; another "
-                            "query will not find more.")
+            note = note or (f"The sandbox test lab has {len(sandbox_data.PAPERS)} made-up papers in total. These are "
+                            "all that match; another query will not find more.")
             result = {"count": len(works), "works": works, "source_url": "sandbox://search", "note": note}
         else:
             openalex = getattr(ctx.sources, "openalex", None)

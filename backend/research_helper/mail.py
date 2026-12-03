@@ -1,6 +1,7 @@
 import json
 import logging
 import mimetypes
+import re
 from datetime import timedelta
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -12,6 +13,8 @@ from research_helper.gmail import GmailError, GmailRevoked, read_message
 log = logging.getLogger(__name__)
 
 SANDBOX_DOMAIN = "@example.org"
+# A made-up reply can name a date: {date+18} is 18 days after our email, written the way people write dates.
+DATE_TOKEN_RE = re.compile(r"\{date\+(\d+)\}")
 
 
 class SandboxMail:
@@ -45,9 +48,15 @@ class SandboxMail:
             replies = []
             sender = None
 
+        now = self.db.now()
+
+        def dated(text):
+            return DATE_TOKEN_RE.sub(lambda m: (now + timedelta(days=int(m.group(1)))).strftime("%d %B %Y"), text)
+
         for hours, reply in replies:
-            reply = {**reply, "from": reply.get("from") or sender}
-            due = (self.db.now() + timedelta(hours=hours)).isoformat(timespec="seconds")
+            reply = {**reply, "from": reply.get("from") or sender, "subject": dated(reply["subject"]),
+                     "body": dated(reply["body"])}
+            due = (now + timedelta(hours=hours)).isoformat(timespec="seconds")
             self.db.queue_sandbox_reply(case_id, reply, due)
         return message_id
 
