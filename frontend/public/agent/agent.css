@@ -50,3 +50,13 @@
 body.json-view .step .raw-json { display: block; }
 body.json-view .step .readable { display: none; }
 @media (max-width: 430px) { .lamps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.view-toggles { display: flex; gap: 8px; flex-wrap: wrap; }
+.run .tool, .step .tool { color: #5fd4c8; background: #5fd4c81f; border-radius: 4px; padding: 0 4px; font-family: ui-monospace, monospace; font-size: .95em; }
+.io { display: inline-block; margin: 0 6px 6px 0; padding: 1px 9px; border: 1px solid; border-radius: 999px; font-size: 11.5px; letter-spacing: .04em; text-transform: uppercase; }
+.io .tool { text-transform: none; letter-spacing: 0; }
+.io.in { color: #9ec5ff; border-color: #9ec5ff66; }
+.io.out { color: var(--ok); border-color: #8fc1a966; }
+.run .steps-head { margin: 12px 0 0; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--faint); }
+.stepper { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
+#log ~ .stepper { margin: 14px 0 0; }
+body.step-view .run { border-color: var(--lamp); }
