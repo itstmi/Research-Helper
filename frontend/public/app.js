@@ -1,5 +1,5 @@
 import { api, el, fileUrl, when } from "/shared/api.js";
-import { AGENT_SITE, TURNSTILE_SITEKEY } from "/shared/config.js";
+import { AGENT_SITE, SUPPORT_EMAIL, TURNSTILE_SITEKEY } from "/shared/config.js";
 import { describe, LABELS, RECENT_ACTIONS } from "/shared/events.js";
 import { getMode, setMode } from "/shared/mode.js";
 import { guideBody, guideCard, GUIDES, SAFEGUARDS, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
@@ -221,7 +221,7 @@ function loginForm() {
     el("label", {}, "Password", password.box),
     check.box,
     el("div", { class: "row" }, el("button", { type: "submit" }, "Log in"), el("a", { href: "#/signup" }, "Create an account")),
-    el("p", { class: "muted small" }, "Forgot your password? Write to ", el("a", { href: "mailto:info@faahtech.pk" }, "info@faahtech.pk"), " from the email you log in with."),
+    el("p", { class: "muted small" }, "Forgot your password? Write to ", el("a", { href: `mailto:${SUPPORT_EMAIL}` }, SUPPORT_EMAIL), " from the email you log in with."),
   );
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -1222,7 +1222,7 @@ function passwordPanel() {
   });
   return el("details", { class: "panel password-zone" },
     el("summary", {}, "Change password"),
-    el("p", { class: "muted small" }, "Forgot your password? Write to ", el("a", { href: "mailto:info@faahtech.pk" }, "info@faahtech.pk"), " from the email you log in with and we set a new one for you."),
+    el("p", { class: "muted small" }, "Forgot your password? Write to ", el("a", { href: `mailto:${SUPPORT_EMAIL}` }, SUPPORT_EMAIL), " from the email you log in with and we set a new one for you."),
     form);
 }
 

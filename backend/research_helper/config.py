@@ -44,8 +44,8 @@ SIGNUP_CODE = os.environ.get("SIGNUP_CODE", "")
 TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")
 
 REPORT_UTC_OFFSET_HOURS = float(os.environ.get("REPORT_UTC_OFFSET_HOURS", "5"))
-SITE_URL = os.environ.get("SITE_URL", "https://rh.faahtech.pk").rstrip("/")
-API_URL = os.environ.get("API_URL", "https://rh-api.faahtech.pk").rstrip("/")
+SITE_URL = os.environ.get("SITE_URL", "https://rh.example.com").rstrip("/")
+API_URL = os.environ.get("API_URL", "https://rh-api.example.com").rstrip("/")
 GMAIL_REDIRECT_URI = f"{API_URL}/api/gmail/callback"
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
 GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")

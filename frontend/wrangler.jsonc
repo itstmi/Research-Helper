@@ -8,8 +8,8 @@
     "run_worker_first": true
   },
   "routes": [
-    { "pattern": "rh.faahtech.pk", "custom_domain": true },
-    { "pattern": "rh-agent.faahtech.pk", "custom_domain": true }
+    { "pattern": "rh.example.com", "custom_domain": true },
+    { "pattern": "rh-agent.example.com", "custom_domain": true }
   ],
   "workers_dev": false,
   "preview_urls": false

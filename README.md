@@ -4,8 +4,6 @@
 
 Many research papers say their data is "available upon request". Getting that data means emailing authors, waiting, sending reminders, finding a working address when emails bounce, contacting co-authors and sometimes the journal editor, then keeping a record for the PRISMA report. Most review teams skip it because there is no time.
 
-Live: [rh.faahtech.pk](https://rh.faahtech.pk) (a sandbox test lab is built in) and the live agent view at [rh-agent.faahtech.pk](https://rh-agent.faahtech.pk).
-
 Research Helper hands this work to a team of AI agents. The researcher gives a topic or a list of papers and approves the emails, and the agents do the rest. The agents only ask for data. They never create, change or clean it. What the author sends is what the researcher gets.
 
 ## What it does
@@ -33,31 +31,74 @@ Research Helper hands this work to a team of AI agents. The researcher gives a t
 
 ## How it is built
 
-Five agents with Google ADK (paper finder, orchestrator, contact finder, correspondence, data checker), each with its own model (Gemini, or OpenAI through the Responses API) and its token use counted. FastAPI and SQLite on a small server behind a Cloudflare Tunnel; the website is a Cloudflare Worker.
+Five agents with Google ADK (paper finder, orchestrator, contact finder, correspondence, data checker), each with its own model (Gemini, or OpenAI through the Responses API) and its token use counted. FastAPI and SQLite for the API; the website and the agent view are one Cloudflare Worker with static files.
 
-## Running it
+## Setting it up on your own server
 
-These steps show how the prototype is set up, so judges can follow the code. Running or hosting it needs written permission (see LICENSE).
+See [LICENSE](LICENSE) before you run or host it.
 
-Backend (Python 3.14):
+### What you need
+
+- A Linux server with Python 3.14 that can stay on.
+- A domain with three addresses, for example `rh.example.com` (website), `rh-agent.example.com` (agent view) and `rh-api.example.com` (API).
+- A Cloudflare account for the website (Workers, free plan is enough) and Cloudflare Turnstile for the login check.
+- Keys: a Gemini API key (Google AI Studio). For live mode also an OpenAlex API key and a Google Cloud OAuth client with the Gmail API turned on. An OpenAI key only if you set some agents to OpenAI.
+
+### 1. Backend (API)
 
 ```
-cd backend
-python -m venv .venv
+git clone https://github.com/itstmi/Research-Helper.git
+cd Research-Helper/backend
+python3.14 -m venv .venv
 .venv/bin/pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env
 .venv/bin/python -m pytest -q
+```
+
+Fill `.env` (keys are never put in code):
+
+| Setting | What to put |
+|---|---|
+| `GEMINI_API_KEYS` | One or more Gemini keys, comma separated. The sandbox needs only this. |
+| `MODEL_*` | Model per agent: `gemini:<id>` or `openai:<id>`. Leave them empty to run every agent on `GEMINI_MODEL`. |
+| `OPENAI_API_KEY` | Only if an agent is set to `openai:`. |
+| `OPENALEX_API_KEY`, `CONTACT_EMAIL` | Paper search and the polite contact for Crossref, Unpaywall and NCBI. `CORE_API_KEY` is optional. |
+| `SITE_URL`, `API_URL` | Your website and API addresses. |
+| `ALLOWED_ORIGINS` | Your website and agent view addresses, comma separated. |
+| `SIGNUP_CODE` | The code people type to create an account. Empty means nobody can sign up. |
+| `TURNSTILE_SECRET` | The secret key of your Turnstile widget. Login and sign-up fail without it. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | OAuth client of type Web application. Add `API_URL/api/gmail/callback` as its redirect URI. |
+| `TOKEN_KEY` | `openssl rand -base64 32`. Encrypts the stored Gmail tokens; keep it safe. |
+| `REPORT_UTC_OFFSET_HOURS` | Your time zone offset for report dates. |
+
+Start the API:
+
+```
 .venv/bin/uvicorn research_helper.api:app --host 127.0.0.1 --port 8000
 ```
 
-Fill `.env` from `.env.example` (keys are never put in code). The sandbox needs only a Gemini key; live mode also needs an OpenAlex key, a Google OAuth client for Gmail and `TOKEN_KEY`.
+Keep it running with a systemd service (or any process manager) and put it behind HTTPS at your API address, for example with a Cloudflare Tunnel or a reverse proxy such as Caddy or nginx. The database and files live in `data/` (see `DATA_DIR`); back that folder up.
 
-Frontend: `frontend/` is a Cloudflare Worker with static assets (`npx wrangler deploy`). The API address is set in `frontend/public/shared/config.js`.
+### 2. Website and agent view
 
-## Status
+1. In `frontend/public/shared/config.js` set `API`, `SITE`, `AGENT_SITE`, `TURNSTILE_SITEKEY`, `SUPPORT_EMAIL` and `TIMEZONE` to your own values.
+2. In `frontend/wrangler.jsonc` set the two `routes` to your website and agent view addresses.
+3. Put your own name and contact in `frontend/public/privacy.html` and `frontend/public/terms.html`.
+4. Deploy:
 
-Built for the DevFest Pakistan 2026 Buildathon (theme: Agents of Change).
+```
+cd frontend
+npx wrangler deploy
+```
+
+For a quick local test you can use Cloudflare's Turnstile test keys (site key `1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`), which always pass.
+
+### 3. Day to day
+
+- Forgotten password: `.venv/bin/python scripts/reset_password.py <researcher id>` in `backend/`.
+- Delete an account by hand: `.venv/bin/python scripts/delete_account.py <researcher id>`.
+- Every new account gets its own sandbox, so you can try the whole flow before any real email is sent.
 
 ## License
 
-Copyright (c) 2026 FAAH TECH. All rights reserved. The code is public only to be viewed and judged; using, copying or running it needs written permission. See [LICENSE](LICENSE).
+Copyright (c) 2026 FAAH TECH. All rights reserved. The code is public to be viewed; using, copying or running it needs written permission. See [LICENSE](LICENSE).
