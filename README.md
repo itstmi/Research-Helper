@@ -35,8 +35,6 @@ Five agents with Google ADK (paper finder, orchestrator, contact finder, corresp
 
 ## Setting it up on your own server
 
-See [LICENSE](LICENSE) before you run or host it.
-
 ### What you need
 
 - A Linux server with Python 3.14 that can stay on.
@@ -101,4 +99,8 @@ For a quick local test you can use Cloudflare's Turnstile test keys (site key `1
 
 ## License
 
-Copyright (c) 2026 FAAH TECH. All rights reserved. The code is public to be viewed; using, copying or running it needs written permission. See [LICENSE](LICENSE).
+Research Helper is open source under the MIT License, so you are free to use it, change it, run it on your own server, share it with others or build something new on top of it, and that includes using it at work or inside a paid product. All we ask is that you keep the copyright line and the license text with every copy you share, so people can see where it came from.
+
+The software comes as it is with no warranty of any kind and we are not responsible for anything that happens when you run it. Please try the whole flow in the sandbox first and read every email the agents write before you approve it, because those emails go out from your own Gmail to real researchers.
+
+If you build on it or run into a problem we would be glad to hear from you at info@faahtech.pk. The full license text is in [LICENSE](LICENSE).
