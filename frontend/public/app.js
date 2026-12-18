@@ -1,5 +1,5 @@
 import { api, el, fileUrl, when } from "/shared/api.js";
-import { AGENT_SITE, SUPPORT_EMAIL, TURNSTILE_SITEKEY } from "/shared/config.js";
+import { AGENT_SITE, SUPPORT_EMAIL, TIMEZONE, TURNSTILE_SITEKEY } from "/shared/config.js";
 import { describe, LABELS, RECENT_ACTIONS } from "/shared/events.js";
 import { getMode, setMode } from "/shared/mode.js";
 import { guideBody, guideCard, GUIDES, SAFEGUARDS, STEPS as HOW_STEPS, WORDS } from "/shared/guides.js";
@@ -100,7 +100,7 @@ function setChrome(page) {
 }
 
 function greeting() {
-  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: "Asia/Karachi" }).format(new Date()));
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { hour: "numeric", hour12: false, timeZone: TIMEZONE }).format(new Date()));
   return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 }
 
@@ -1126,7 +1126,7 @@ function downloadReport(review, r) {
     const text = String(v ?? "");
     return `"${(/^[=+\-@\t\r]/.test(text) ? `'${text}` : text).replaceAll('"', '""')}"`;
   };
-  const rows = [["Study", "DOI", "Data route", "Contacts", "Emails sent (Pakistan date)", "Outcome", "Agents' note", "Files received (SHA-256)", "Public data links"]];
+  const rows = [["Study", "DOI", "Data route", "Contacts", "Emails sent (date)", "Outcome", "Agents' note", "Files received (SHA-256)", "Public data links"]];
   for (const s of r.studies) {
     rows.push([s.title || "", s.doi, s.data_route || "", s.contacts.join("; "),
       s.emails_sent.map((m) => `${KIND_WORDS[m.kind] || m.kind} ${m.date}`).join("; "), s.outcome, s.note || "",

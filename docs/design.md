@@ -90,7 +90,7 @@ The sandbox is a test lab of 56 made-up papers in nine fields (health, AI, agric
 
 ## Deployment
 
-- Backend (agents, API, SQLite): a local ARM64 server, reached through Cloudflare Tunnel. No open ports.
+- Backend (agents, API, SQLite): any Linux server, reached over HTTPS through a tunnel or a reverse proxy.
 - Frontend: a Cloudflare Worker on its own subdomain, plus a live view of agent decisions behind login.
-- Gemini API: several keys tried in order, the paid key last.
+- Gemini API: one or more keys, tried in order.
 - Email: its own module (Gmail first, other providers later).
